@@ -56,10 +56,10 @@ function buildArchiveRowKey_(row) {
   const ts = row[0];
   let tsKey = '';
   if (Object.prototype.toString.call(ts) === '[object Date]' && !isNaN(ts.getTime())) {
-    tsKey = String(Math.floor(ts.getTime() / 1000));
+    tsKey = String(ts.getTime());
   } else {
     const parsed = new Date(ts);
-    tsKey = !isNaN(parsed.getTime()) ? String(Math.floor(parsed.getTime() / 1000)) : String(ts);
+    tsKey = !isNaN(parsed.getTime()) ? String(parsed.getTime()) : String(ts);
   }
   return `${tsKey}|${row[1]}|${row[2]}|${row[3]}`;
 }

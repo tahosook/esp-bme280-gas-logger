@@ -4,6 +4,8 @@ const {
   getArchiveThresholdDate_,
   groupDataForArchive_,
   updateDailyLastRowAfterPurge_,
+  buildArchiveRowKey_,
+  filterUnarchivedRows_,
   writeToArchiveSheets_
 } = require('../gas/DataArchive.gs');
 const { fixedDate } = require('./helpers/mockGasEnvironment');
@@ -928,6 +930,55 @@ describe('writeToArchiveSheets_ row expansion', () => {
       expect(result.archivedRows).toBe(2);
       expect(maySheet.rows.length).toBe(2); // 重複せず 1 件のまま！
       expect(sheets.get('Raw_202606').rows.length).toBe(2); // ヘッダー + juneRow
+      expect(sourceSheet.rows.length).toBe(2); // ヘッダー + augRow のみ残存
+    });
+
+    it('should distinguish rows within the same second by millisecond precision (ts.getTime()) without dropping unarchived rows', () => {
+      const sameSecMs100 = new Date('2026-05-15T10:00:00.100Z');
+      const sameSecMs900 = new Date('2026-05-15T10:00:00.900Z');
+      const rowMs100 = [sameSecMs100, 25.0, 1010.0, 50.0, ''];
+      const rowMs900 = [sameSecMs900, 25.0, 1010.0, 50.0, ''];
+
+      // buildArchiveRowKey_: 同じ秒かつ同一値でもミリ秒が異なれば別キーになる
+      expect(buildArchiveRowKey_(rowMs100)).not.toBe(buildArchiveRowKey_(rowMs900));
+      expect(buildArchiveRowKey_(['2026-05-15T10:00:00.100Z', 25.0, 1010.0, 50.0])).toBe(buildArchiveRowKey_(rowMs100));
+      expect(buildArchiveRowKey_(['invalid-ts', 25.0, 1010.0, 50.0])).toBe('invalid-ts|25|1010|50');
+
+      const augRow = [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 28.0, 1012.0, 60.0, ''];
+      const sourceSheet = createStatefulSheet([
+        ['日時', 'temp', 'press', 'hum', 'flag'],
+        rowMs100,
+        rowMs900,
+        augRow
+      ]);
+      // 既に .100Z だけがアーカイブシートに存在する状態
+      const maySheet = createStatefulSheet([
+        ['timestamp', 'temp', 'press', 'hum', 'flag'],
+        rowMs100
+      ]);
+
+      const sheets = new Map([
+        ['Config', createStatefulSheet([])],
+        ['Raw_202605', maySheet]
+      ]);
+
+      global.PropertiesService = {
+        getScriptProperties: () => ({
+          getProperty: (k) => (k === 'SPREADSHEET_ID' ? 'mock_id' : k === 'SHEET_NAME' ? 'RawData' : null),
+          getProperties: () => ({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = { openById: () => ({ getSheetByName: (n) => sheets.get(n) || null }) };
+      global.getRawDataSheet_ = () => sourceSheet;
+
+      // .900Z は同一視されず追記され、既存 .100Z は重複せず、両方パージされる
+      expect(filterUnarchivedRows_(maySheet, [rowMs100, rowMs900])).toEqual([rowMs900]);
+      const result = runDataArchive_();
+      expect(result.status).toBe('success');
+      expect(result.archivedRows).toBe(2);
+      expect(maySheet.rows.length).toBe(3); // ヘッダー + rowMs100 + rowMs900
+      expect(maySheet.rows[1][0].getTime()).toBe(sameSecMs100.getTime());
+      expect(maySheet.rows[2][0].getTime()).toBe(sameSecMs900.getTime());
       expect(sourceSheet.rows.length).toBe(2); // ヘッダー + augRow のみ残存
     });
   });
