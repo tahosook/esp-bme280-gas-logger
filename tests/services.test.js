@@ -400,13 +400,16 @@ describe('ErrorLog & Config Management', () => {
       env.propertiesStore.set('ERROR_LOG_ENTRIES', '{broken');
       expect(getErrorLogEntries_()).toEqual([]);
 
-      // setProperty 自体が例外を投げる場合
-      const origSet = env.globals.PropertiesService.getScriptProperties().setProperty;
+      // setProperty 自体が例外を投げる場合（catch(loggingError) へのフォールバック検証）
+      const origGetProps = env.globals.PropertiesService.getScriptProperties;
       try {
-        env.globals.PropertiesService.getScriptProperties().setProperty = () => { throw new Error('Storage failed'); };
+        env.globals.PropertiesService.getScriptProperties = () => ({
+          getProperty: () => null,
+          setProperty: () => { throw new Error('Storage failed'); }
+        });
         expect(() => logError_('test', 'target', 'code_fail', 'msg')).not.toThrow();
       } finally {
-        env.globals.PropertiesService.getScriptProperties().setProperty = origSet;
+        env.globals.PropertiesService.getScriptProperties = origGetProps;
       }
     });
   });
@@ -482,12 +485,17 @@ describe('LineBot & Ingest Edge Cases', () => {
   });
 
   test('sendLineApiRequest_ の HTTP エラーハンドリング', () => {
-    const fetchMock = {
-      mockResponseCode: 500,
-      mockResponseText: 'Internal Error'
-    };
-    const res = sendLineApiRequest_('push', {}, 'test-token', 'push');
-    expect(typeof res).toBe('boolean');
+    const origFetch = global.UrlFetchApp.fetch;
+    try {
+      global.UrlFetchApp.fetch = () => ({
+        getResponseCode: () => 500,
+        getContentText: () => 'Internal Error'
+      });
+      const res = suppressConsoleError(() => sendLineApiRequest_('push', {}, 'test-token', 'push'));
+      expect(res).toBe(false);
+    } finally {
+      global.UrlFetchApp.fetch = origFetch;
+    }
   });
 
   test('Ingest: resetWatchdogState_ / updateMonitorState_ / pushMonitorNotification_ の例外捕捉', () => {
@@ -916,38 +924,43 @@ describe('LineBot & Ingest Edge Cases', () => {
     });
     Object.assign(global, testEnv.globals);
     // モック日時 (JST 2026-08-31 17:00:00 -> UTC 08:00:00)
+    const origDateNow = global.Date.now;
     global.Date.now = () => new Date('2026-08-31T08:00:00Z').getTime();
 
-    // 1. 正常系 (未来の日時: JST 2026-09-01 08:00 -> UTC 2026-08-31 23:00)
-    const validPostbackEvent = {
-      type: 'postback',
-      replyToken: 'tok-ok',
-      postback: {
-        data: 'action=snooze_custom',
-        params: { datetime: '2026-09-01T08:00' }
-      }
-    };
-    handleLineWebhook_({ postData: { contents: JSON.stringify({ events: [validPostbackEvent] }) } });
+    try {
+      // 1. 正常系 (未来の日時: JST 2026-09-01 08:00 -> UTC 2026-08-31 23:00)
+      const validPostbackEvent = {
+        type: 'postback',
+        replyToken: 'tok-ok',
+        postback: {
+          data: 'action=snooze_custom',
+          params: { datetime: '2026-09-01T08:00' }
+        }
+      };
+      handleLineWebhook_({ postData: { contents: JSON.stringify({ events: [validPostbackEvent] }) } });
 
-    // プロパティが更新されていること
-    const expectedMs = Date.UTC(2026, 8, 1, 8 - 9, 0, 0); // JST Sep 1 08:00 (UTC Aug 31 23:00)
-    expect(testEnv.propertiesStore.get('ALERT_SNOOZE_UNTIL')).toBe(String(expectedMs));
-    expect(testEnv.fetchedRequests.length).toBeGreaterThan(0);
-    expect(testEnv.fetchedRequests[testEnv.fetchedRequests.length-1].options.payload).toContain('通知を停止しました');
+      // プロパティが更新されていること
+      const expectedMs = Date.UTC(2026, 8, 1, 8 - 9, 0, 0); // JST Sep 1 08:00 (UTC Aug 31 23:00)
+      expect(testEnv.propertiesStore.get('ALERT_SNOOZE_UNTIL')).toBe(String(expectedMs));
+      expect(testEnv.fetchedRequests.length).toBeGreaterThan(0);
+      expect(testEnv.fetchedRequests[testEnv.fetchedRequests.length - 1].options.payload).toContain('通知を停止しました');
 
-    // 2. 異常系 (過去の日時)
-    const pastPostbackEvent = {
-      type: 'postback',
-      replyToken: 'tok-past',
-      postback: {
-        data: 'action=snooze_custom',
-        params: { datetime: '2026-08-30T08:00' }
-      }
-    };
-    handleLineWebhook_({ postData: { contents: JSON.stringify({ events: [pastPostbackEvent] }) } });
-    // SNOOZE期限が過去のもので上書きされないこと (1000か直前のexpectedMsか)
-    expect(testEnv.propertiesStore.get('ALERT_SNOOZE_UNTIL')).toBe(String(expectedMs));
-    expect(testEnv.fetchedRequests[testEnv.fetchedRequests.length-1].options.payload).toContain('無効な日時');
+      // 2. 異常系 (過去の日時)
+      const pastPostbackEvent = {
+        type: 'postback',
+        replyToken: 'tok-past',
+        postback: {
+          data: 'action=snooze_custom',
+          params: { datetime: '2026-08-30T08:00' }
+        }
+      };
+      handleLineWebhook_({ postData: { contents: JSON.stringify({ events: [pastPostbackEvent] }) } });
+      // SNOOZE期限が過去のもので上書きされないこと (1000か直前のexpectedMsか)
+      expect(testEnv.propertiesStore.get('ALERT_SNOOZE_UNTIL')).toBe(String(expectedMs));
+      expect(testEnv.fetchedRequests[testEnv.fetchedRequests.length - 1].options.payload).toContain('無効な日時');
+    } finally {
+      global.Date.now = origDateNow;
+    }
   });
 
   test('LineBot: handleLineWebhook_ の異常系（無効ボディ・例外発生時のエラー返信）', () => {

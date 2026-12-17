@@ -33,31 +33,47 @@ describe('Data Archive Logic', () => {
 
   describe('groupDataForArchive_', () => {
     it('should group correctly and stop when reaching threshold', () => {
-      // Mock global for formatYearMonthTokyo_ (used if available)
+      const origFormatYm = global.formatYearMonthTokyo_;
       global.formatYearMonthTokyo_ = (d) => {
         const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
         return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, '0')}`;
       };
 
-      const threshold = new Date(Date.UTC(2026, 6, 31, 15, 0, 0)); // 2026-08-01 00:00 JST
+      try {
+        const threshold = new Date(Date.UTC(2026, 6, 31, 15, 0, 0)); // 2026-08-01 00:00 JST
 
-      const values = [
-        [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, ''],   // 2026-05
-        [new Date(Date.UTC(2026, 5, 10, 10, 0, 0)), 26, 1010, 50, ''],   // 2026-06
-        [new Date(Date.UTC(2026, 5, 25, 10, 0, 0)), 27, 1010, 50, ''],   // 2026-06
-        [new Date(Date.UTC(2026, 6, 15, 10, 0, 0)), 28, 1010, 50, ''],   // 2026-07
-        [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 30, 1010, 50, '']     // 2026-08 (should be skipped)
-      ];
+        const values = [
+          [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, ''],   // 2026-05
+          [new Date(Date.UTC(2026, 5, 10, 10, 0, 0)), 26, 1010, 50, ''],   // 2026-06
+          [new Date(Date.UTC(2026, 5, 25, 10, 0, 0)), 27, 1010, 50, ''],   // 2026-06
+          [new Date(Date.UTC(2026, 6, 15, 10, 0, 0)), 28, 1010, 50, ''],   // 2026-07
+          [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 30, 1010, 50, '']     // 2026-08 (should be skipped)
+        ];
 
-      const grouped = groupDataForArchive_(values, threshold);
+        const grouped = groupDataForArchive_(values, threshold);
 
-      expect(grouped.size).toBe(3);
-      expect(grouped.get('2026-05').length).toBe(1);
-      expect(grouped.get('2026-06').length).toBe(2);
-      expect(grouped.get('2026-07').length).toBe(1);
-      expect(grouped.has('2026-08')).toBe(false);
+        expect(grouped.size).toBe(3);
+        expect(grouped.get('2026-05').length).toBe(1);
+        expect(grouped.get('2026-06').length).toBe(2);
+        expect(grouped.get('2026-07').length).toBe(1);
+        expect(grouped.has('2026-08')).toBe(false);
+      } finally {
+        global.formatYearMonthTokyo_ = origFormatYm;
+      }
+    });
 
+    it('should fallback to UTC+9 calculation when formatYearMonthTokyo_ is unavailable', () => {
+      const origFormatYm = global.formatYearMonthTokyo_;
       delete global.formatYearMonthTokyo_;
+      try {
+        const threshold = new Date(Date.UTC(2026, 6, 31, 15, 0, 0));
+        const grouped = groupDataForArchive_([
+          [new Date(Date.UTC(2026, 4, 15, 16, 0, 0)), 25, 1010, 50, ''] // JST 2026-05-16 01:00
+        ], threshold);
+        expect(grouped.get('2026-05').length).toBe(1);
+      } finally {
+        global.formatYearMonthTokyo_ = origFormatYm;
+      }
     });
 
     it('should stop and not archive when invalid or missing dates break continuity at the beginning', () => {
@@ -89,9 +105,15 @@ describe('Data Archive Logic', () => {
     let mockSourceSheet;
     let mockTargetSheet;
     let originalDate;
+    let origProps;
+    let origApp;
+    let origGetRaw;
 
     beforeEach(() => {
       originalDate = global.Date;
+      origProps = global.PropertiesService;
+      origApp = global.SpreadsheetApp;
+      origGetRaw = global.getRawDataSheet_;
       global.Date = fixedDate('2026-08-15T00:00:00Z');
 
       mockTargetSheet = {
@@ -279,11 +301,32 @@ describe('Data Archive Logic', () => {
 
     afterEach(() => {
       global.Date = originalDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
     });
   });
 });
 
 describe('DataArchive Logic - Additional Branches', () => {
+  let origProps;
+  let origApp;
+  let origLock;
+  let origGetRaw;
+
+  beforeEach(() => {
+    origProps = global.PropertiesService;
+    origApp = global.SpreadsheetApp;
+    origLock = global.LockService;
+    origGetRaw = global.getRawDataSheet_;
+  });
+
+  afterEach(() => {
+    global.PropertiesService = origProps;
+    global.SpreadsheetApp = origApp;
+    global.LockService = origLock;
+    global.getRawDataSheet_ = origGetRaw;
+  });
   it('should fallback to spreadsheetId if ARCHIVE_SPREADSHEET_ID is missing', () => {
     const { runDataArchive_ } = require('../gas/DataArchive.gs');
     // setup mock
