@@ -187,15 +187,13 @@ curl -L -sS -i -X POST "$GAS_URL" \
 
 ### 5.2 時間主導型トリガー設定
 
-GAS の時間主導型トリガーは、`SetupTriggers.gs` のワンクリック関数 `setupAllTriggers()` を実行するか、手動で登録します。設定後は `checkTriggerStatus()` を実行することで、登録済みプロジェクトトリガー一覧と設定状態をログで即座に確認できます。
+GAS の時間主導型トリガーは、`SetupTriggers.gs` のワンクリック関数 `setupAllTriggers()` を実行するか、手動で登録します。設定後は `checkTriggerStatus()` を実行することで、登録済みプロジェクトトリガー一覧と設定状態をログで即座に確認できます（初回権限承認には `authorizeUrlFetch()` を使用可能）。
 
-| 関数名 | 実行周期（正本仕様） | 概要 |
+| 関数名 | 実行周期（`SetupTriggers.gs` 実装） | 概要 |
 | :--- | :--- | :--- |
-| `aggregateDaily` | **毎日 00:00〜01:00 JST** | 前日分の確定データを日次集計し `Daily` シートへ追記 |
-| `aggregateMonthly` | **毎月 1日 00:00〜01:00 JST** | 前月分の確定データを月次集計し `Monthly` へ追記後、`DataArchive` を連動実行して 2 ヶ月前の生データを退避・パージ |
-| `checkWatchdog` | **毎時 0 分** | `RawData` の最終記録時刻が 3 日以上途絶えた場合に 1 回通知 |
-
-※ `SetupTriggers.gs` をプログラム実行した場合、GAS の制約上それぞれ指定の時刻（`aggregateDaily`: 02:00 JST, `aggregateMonthly`: 1日 01:00 JST, `checkWatchdog`: 毎時）に作成されます。手動でスケジュールを調整する場合は上記正本仕様の時間帯（00:00〜01:00 JST）を推奨します。
+| `aggregateDaily` | **毎日 02:00 JST** (`atHour(2).nearMinute(0)`) | 前日分の確定データを日次集計し `Daily` シートへ追記 |
+| `aggregateMonthly` | **毎月 1日 01:00 JST** (`onMonthDay(1).atHour(1).nearMinute(0)`) | 前月までの確定データを月次集計し `Monthly` へ追記後、`DataArchive` を連動実行して 2 ヶ月前の生データを退避・パージ |
+| `checkWatchdog` | **毎時** (`everyHours(1)`) | `RawData` の最終記録時刻が 3 日以上途絶えた場合に 1 回通知 |
 
 ### 5.3 LINE Developer コンソール設定
 

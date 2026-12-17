@@ -7,7 +7,7 @@ ESP8266（組み込みファームウェア）と Google Apps Script（クラウ
 
 ### Mission
 - **GAS ランタイムエラー 0**: 実行時例外やスコープ汚染、未定義参照を完全に排除する。
-- **Jest テスト通過とカバレッジ維持**: 全ユニットテストのパス（exit code 0）と、プロジェクトで規定されたカバレッジ基準（Branches 80%, Functions 85%, Lines 85%, Statements 85%）の厳格な維持。
+- **品質ゲート通過**: `npm run verify`（ESLint 警告 0・全テスト通過・`jest.config.js` カバレッジ基準維持）を常に満たす。
 - **軽量運用の死守**: 無料枠・ホビー運用の前提を守り、過剰なインフラや複雑なビルドツールを排除し、シンプルで堅牢な構成を維持する。
 
 ---
@@ -119,7 +119,7 @@ function checkValue(val) {
   - スプレッドシート読み書き時の `LockService` 排他制御をバイパス・削除しない。
   - デフォルトの生データシートは `RawData`（フォールバック: `2026` または `DATA`）。
 - **シークレット混入の禁止**:
-  - Wi-Fi パスワード、API トークン、GAS デプロイ ID、LINE Channel Secret / Access Token をコードやコミット、ドキュメントに含めない。ローカル秘匿情報は `secrets.h` や `gas/.clasp.json` 等の gitignore 対象に保つ。
+  - Wi-Fi パスワード、API トークン、LINE Channel Secret / Access Token をコードやコミット、ドキュメントに含めない。ローカル秘匿情報は `secrets.h` や `gas/.clasp.json` 等の gitignore 対象に保つ（公開 Web アプリ識別子である `scripts/deploy*.js` の `DEFAULT_DEPLOYMENT_ID` は認証情報には含めない）。
 - **main ブランチへの直接 push 禁止**:
   - すべての変更はトピックブランチ（`feat/*`, `fix/*`, `task/*` 等）を作成し、PR を経由してマージする。
 

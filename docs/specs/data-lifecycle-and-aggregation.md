@@ -30,25 +30,25 @@ ESP8266 から 5 分間隔で送信される環境センサーデータ（気温
 flowchart TD
     subgraph SENSOR["センサー・データ受信"]
         ESP["ESP8266 (BME280)<br/>5分間隔測定"] -->|HTTP POST JSON| INGEST["Ingest.gs (doPost)"]
-        INGEST -->|appendRow| RAW["Tier 1: RawData<br/>(生データシート)"]
+        INGEST -->|setValues & 書式検証| RAW["Tier 1: RawData<br/>(生データシート)"]
     end
 
     subgraph DAILY["日次バッチパイプライン"]
-        T_DAILY["Time-driven Trigger<br/>毎日 00:00〜01:00 JST"] --> AGG_DAILY["DailyAggregation.gs<br/>(aggregateDaily)"]
+        T_DAILY["Time-driven Trigger<br/>毎日 02:00 JST"] --> AGG_DAILY["DailyAggregation.gs<br/>(aggregateDaily)"]
         RAW -->|lastRow+1 から読込| AGG_DAILY
-        AGG_DAILY -->|確定済み前日分を appendRow| DAILY_SHEET["Tier 2: Daily シート<br/>(日付単位統計)"]
+        AGG_DAILY -->|確定済み前日分を setValues| DAILY_SHEET["Tier 2: Daily シート<br/>(日付単位統計)"]
         AGG_DAILY -->|更新| PROP_DAILY["DAILY_LAST_ROW<br/>(Script Properties)"]
     end
 
     subgraph MONTHLY["月次バッチ & アーカイブパイプライン"]
-        T_MONTHLY["Time-driven Trigger<br/>毎月1日 00:00〜01:00 JST"] --> AGG_MONTHLY["MonthlyAggregation.gs<br/>(aggregateMonthly)"]
+        T_MONTHLY["Time-driven Trigger<br/>毎月1日 01:00 JST"] --> AGG_MONTHLY["MonthlyAggregation.gs<br/>(aggregateMonthly)"]
         DAILY_SHEET -->|lastRow+1 から読込| AGG_MONTHLY
-        AGG_MONTHLY -->|確定済み前月分を appendRow| MONTHLY_SHEET["Tier 3: Monthly シート<br/>(年月単位統計)"]
+        AGG_MONTHLY -->|確定済み前月分を setValues| MONTHLY_SHEET["Tier 3: Monthly シート<br/>(年月単位統計)"]
         AGG_MONTHLY -->|更新| PROP_MONTHLY["MONTHLY_LAST_ROW<br/>(Script Properties)"]
 
         AGG_MONTHLY -->|集計成功後に自動連動| ARCHIVE["DataArchive.gs<br/>(runDataArchive_)"]
         ARCHIVE -->|2ヶ月前以前の生データ抽出| RAW
-        ARCHIVE -->|setValues & 書込検証| ARCHIVE_SHEET["Tier 4: Raw_YYYYMM シート<br/>(アーカイブ先スプレッドシート)"]
+        ARCHIVE -->|setNumberFormat & setValues & 検証/ロールバック| ARCHIVE_SHEET["Tier 4: Raw_YYYYMM シート<br/>(アーカイブ先スプレッドシート)"]
         ARCHIVE_SHEET -.->|ベリファイ成功確認後| PURGE["sourceSheet.deleteRows(2, N)<br/>RawDataから安全パージ"]
     end
 ```
@@ -58,7 +58,7 @@ flowchart TD
 ## 2. Daily Aggregation Pipeline (`Daily` シート)
 
 ### トリガー契機と排他制御
-- **トリガー**: 時間主導型トリガー（Time-driven Trigger）、毎日 00:00〜01:00 JST に `aggregateDaily()` を実行。
+- **トリガー**: 時間主導型トリガー（Time-driven Trigger）、毎日 **02:00 JST**（`SetupTriggers.gs`: `atHour(2).nearMinute(0)`）に `aggregateDaily()` を実行。
 - **排他制御**: `LockService.getScriptLock()` を使用し、最大 15 秒間（`DAILY_LOCK_TIMEOUT_MS = 15000` または `INGEST_LOCK_TIMEOUT_MS`）排他ロックを取得。Ingest 処理や他の定期処理との書き込み競合を防止する。
 - **異常時リカバリ**: 例外発生時は `DAILY_LAST_ROW` を更新せず、`finally` 句で確実に `lock.releaseLock()` を呼ぶ。次回のトリガー実行時に安全に再試行される。
 
@@ -108,7 +108,7 @@ flowchart TD
 ## 3. Monthly Aggregation Pipeline (`Monthly` シート)
 
 ### トリガー契機と排他制御
-- **トリガー**: 時間主導型トリガー、毎月 1 日 00:00〜01:00 JST に `aggregateMonthly()` を実行。
+- **トリガー**: 時間主導型トリガー、毎月 1 日 **01:00 JST**（`SetupTriggers.gs`: `onMonthDay(1).atHour(1).nearMinute(0)`）に `aggregateMonthly()` を実行（※当月 1 日は Daily 02:00 より先に走るため、その時点の `Daily` シート内の確定月のみを集計し、未集計日が残る場合は次回以降に繰り越される。冪等性により重複しない）。
 - **排他制御**: `LockService.getScriptLock()` を使用し、最大 15 秒間（`MONTHLY_LOCK_TIMEOUT_MS = 15000`）排他ロックを取得。
 - **後続処理の連動**: 月次集計が完了した直後に、自動的に `runDataArchive_()`（データ退避パイプライン）を呼び出す。アーカイブ処理でエラーが発生した場合でも、エラーログ（`archive_failed`）を記録した上で月次集計自体の結果を正常返却する。
 
@@ -190,8 +190,8 @@ flowchart TD
 
     EXPAND --> WRITE["writeToArchiveSheets_()<br/>月別シートへ setValues 実行"]
 
-    WRITE --> G4{"Guard 4: 書込検証ベリファイ<br/>verifyRange.length === rows.length ?"}
-    G4 -- No --> ERR["throw Error('Verification failed')<br/>logError_('verify_failed')<br/>※ deleteRows は絶対に呼ばない"]
+    WRITE --> G4{"Guard 4: 行数・書式検証ベリファイ<br/>行数一致 & yyyy-MM-dd HH:mm:ss ?"}
+    G4 -- No --> ERR["アーカイブ先を逆順ロールバック<br/>throw Error / logError_<br/>※ deleteRows は絶対に呼ばない"]
     G4 -- Yes --> PURGE["Guard 5: 安全パージ<br/>sourceSheet.deleteRows(2, totalArchived)<br/>DAILY_LAST_ROW 減算更新"]
     PURGE --> DONE["return {status: 'success', archivedRows: totalArchived}"]
 ```
@@ -204,9 +204,9 @@ flowchart TD
 3. **Guard 3: シート動的行拡張（境界超過防止）**:
    - Google Sheets で `insertSheet` により新規作成されたシートの初期行数は 1,000 行。
    - 月次生データ（約 8,640 行）が初期行数を超過する場合、`targetSheet.getMaxRows() < startRow + rows.length - 1` を検知し、`insertRowsAfter` により必要な行数を自動拡張して `getRange` の境界エラーを未然に防止。
-4. **Guard 4: 書込検証（ベリファイ）**:
-   - 退避先シートへ `setValues(rows)` を実行した直後、`targetSheet.getRange(startRow, 1, rows.length, 1).getValues()` により書き込み済み行数を再取得。
-   - `verifyRange.length !== rows.length` の場合は例外を throw し、元シートの `deleteRows` を絶対に実行しない。
+4. **Guard 4: 書込検証（ベリファイ）・ロールバック・再実行冪等化**:
+   - 退避先シートへ `setNumberFormat('yyyy-MM-dd HH:mm:ss')` 適用後に `setValues` を実行し、`verifyArchiveOperation_` で書き込み済み行数および `numberFormat` / 表示形式（`YYYY-MM-DD HH:MM:SS`）を再検証。
+   - 失敗時は `rollbackArchiveWrites_` により今回作成した新規シート・既存シート追記分を逆順ロールバックした上で例外を throw し、元シートの `deleteRows` は絶対に実行しない。さらに再実行時は `filterUnarchivedRows_`（ミリ秒精度 `ts.getTime()` 含むキー照合）により既アーカイブ行の重複追記を防止する。
 5. **Guard 5: 複数月バックログの一括分割処理 & ポインタ調整**:
    - システム停止やメンテナンス等で複数月（例: 5 月分と 6 月分）の生データが滞留している場合、`groupDataForArchive_` が `Map<yearMonth, rows>` として月別にグループ化。
    - `Raw_202605`、`Raw_202606` それぞれのシートに順番に書き込み・検証を実施した上で、最後に退避した合計行数（`totalArchived`）分だけ元シート先頭から一括削除し、`DAILY_LAST_ROW` を同数分だけ減算調整する。
@@ -280,7 +280,8 @@ flowchart TD
 | 基準日計算（通常月） | `getArchiveThresholdDate_` | `should correctly calculate threshold date for standard months` |
 | 基準日計算（年跨ぎ境界） | `getArchiveThresholdDate_` | `should handle year rollover correctly` |
 | 閾値境界判定 & 早期走査終了 | `groupDataForArchive_` | `should group correctly and stop when reaching threshold` |
-| 不正日付・文字列スキップ | `groupDataForArchive_` | `should handle string dates and skip invalid dates` |
+| 不正日付の連続性中断ガード | `groupDataForArchive_` | `should stop and not archive when invalid or missing dates break continuity at the beginning` |
+| 有効な文字列日付の連続アーカイブ | `groupDataForArchive_` | `should parse valid string dates when continuous from beginning` |
 | 正常退避・ベリファイ・パージ | `runDataArchive_`, `writeToArchiveSheets_` | `should archive and purge correctly` |
 | 公開エントリポイント委譲 | `archiveOldData` | `should be a public function that delegates to runDataArchive_` |
 | シート動的行拡張（境界超過防止） | `writeToArchiveSheets_` | `should dynamically expand rows with insertRowsAfter if targetSheet.getMaxRows() is insufficient` |
@@ -290,3 +291,4 @@ flowchart TD
 | 書込検証（ベリファイ）失敗時の削除防止 | `writeToArchiveSheets_` | `should throw if verification fails` |
 | `ARCHIVE_SPREADSHEET_ID` 未設定フォールバック | `getArchiveSpreadsheets_` | `should fallback to spreadsheetId if ARCHIVE_SPREADSHEET_ID is missing` |
 | 対象データ 0 件時の安全終了（No-Op） | `runDataArchive_` | `should skip if groupedData has size 0` |
+| 複数月途中失敗のロールバック・冪等・ミリ秒精度 | `rollbackArchiveWrites_`, `filterUnarchivedRows_` | `should rollback both existing-sheet rows and new sheets on multi-month verification failure, preventing duplicates on retry` / `should remain idempotent on retry even if prior month rows survived rollback after mid-batch failure` / `should distinguish rows within the same second by millisecond precision (ts.getTime()) without dropping unarchived rows` |
