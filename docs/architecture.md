@@ -37,7 +37,7 @@ GAS（DailyAggregation）
   ↓ setValues（排他制御: 15秒）
 Tier 2: Daily シート（1日1行要約）
 
-時間主導トリガー（毎月 1日 01:00 JST）
+時間主導トリガー（毎月 1日 03:00 JST）
   ↓
 GAS（MonthlyAggregation）
   ↓ setValues（排他制御: 15秒）

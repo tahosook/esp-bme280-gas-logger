@@ -41,7 +41,7 @@ flowchart TD
     end
 
     subgraph MONTHLY["月次バッチ & アーカイブパイプライン"]
-        T_MONTHLY["Time-driven Trigger<br/>毎月1日 01:00 JST"] --> AGG_MONTHLY["MonthlyAggregation.gs<br/>(aggregateMonthly)"]
+        T_MONTHLY["Time-driven Trigger<br/>毎月1日 03:00 JST"] --> AGG_MONTHLY["MonthlyAggregation.gs<br/>(aggregateMonthly)"]
         DAILY_SHEET -->|lastRow+1 から読込| AGG_MONTHLY
         AGG_MONTHLY -->|確定済み前月分を setValues| MONTHLY_SHEET["Tier 3: Monthly シート<br/>(年月単位統計)"]
         AGG_MONTHLY -->|更新| PROP_MONTHLY["MONTHLY_LAST_ROW<br/>(Script Properties)"]
@@ -108,8 +108,7 @@ flowchart TD
 ## 3. Monthly Aggregation Pipeline (`Monthly` シート)
 
 ### トリガー契機と排他制御
-- **トリガー**: 時間主導型トリガー、毎月 1 日 **01:00 JST**（`SetupTriggers.gs`: `onMonthDay(1).atHour(1).nearMinute(0)`）に `aggregateMonthly()` を実行。
-  - ※ 現行スケジュールの制約（既知の挙動）: 毎月 1 日は `aggregateDaily()`（毎日 02:00 JST）より先に実行されるため、前月最終日分の `Daily` 行がまだ存在しない状態で前月の `Monthly` 行が確定・追記されます。同日 02:00 JST に追加された前月最終日分の `Daily` 行は、次回実行時に `getExistingMonthlyDates_` / `appendMonthlyDataRows_` により既存年月としてスキップされ既存行は更新されないため、前月最終日分は `Monthly` 集計から欠落します（二重追記はされません）。
+- **トリガー**: 時間主導型トリガー、毎月 1 日 **03:00 JST**（`SetupTriggers.gs`: `onMonthDay(1).atHour(3).nearMinute(0)`）に `aggregateMonthly()` を実行。`aggregateDaily()`（毎日 02:00 JST）の後に実行されるため、毎月 1 日は前月最終日分まで `Daily` に確定された状態で前月の `Monthly` 集計が行われます。
 - **排他制御**: `LockService.getScriptLock()` を使用し、最大 15 秒間（`MONTHLY_LOCK_TIMEOUT_MS = 15000`）排他ロックを取得。
 - **後続処理の連動**: 月次集計が完了した直後に、自動的に `runDataArchive_()`（データ退避パイプライン）を呼び出す。アーカイブ処理でエラーが発生した場合でも、エラーログ（`archive_failed`）を記録した上で月次集計自体の結果を正常返却する。
 
@@ -161,7 +160,7 @@ flowchart TD
   - 月減算により月が 0 未満となった場合は、年を 1 減算し月を 12 加算（年跨ぎ減算の安全処理）。
   - 返却値: `Date.UTC(year, month, 1, -9, 0, 0, 0)`（`year-month-01 00:00:00 JST` に相当する UTC Date オブジェクト）。
   - **具体例**:
-    - 2026 年 9 月 1 日 01:00 JST 実行時 → 閾値は **2026 年 8 月 1 日 00:00:00 JST**。
+    - 2026 年 9 月 1 日 03:00 JST 実行時 → 閾値は **2026 年 8 月 1 日 00:00:00 JST**。
     - 2026 年 7 月 31 日 23:59:59 JST 以前のデータ（すなわち 2 ヶ月前である 7 月以前のデータ）がすべて退避対象となる。
 
 ### アーカイブ先スプレッドシートの決定

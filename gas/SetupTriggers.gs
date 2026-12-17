@@ -7,7 +7,7 @@
  *
  * 登録されるトリガー:
  *   - aggregateDaily  : 毎日 02:00（Asia/Tokyo）
- *   - aggregateMonthly: 毎月 1 日 01:00（Asia/Tokyo）
+ *   - aggregateMonthly: 毎月 1 日 03:00（Asia/Tokyo）
  *   - checkWatchdog   : 毎時
  */
 
@@ -23,7 +23,7 @@ function setupAllTriggers() {
 }
 
 /**
- * aggregateMonthly を毎月 1 日 01:00 に実行するトリガーを登録する。
+ * aggregateMonthly を毎月 1 日 03:00 に実行するトリガーを登録する。
  * 同名トリガーが既に存在する場合はスキップする（重複防止）。
  */
 function setupMonthlyAggregationTrigger() {
@@ -35,11 +35,11 @@ function setupMonthlyAggregationTrigger() {
   ScriptApp.newTrigger(fnName)
     .timeBased()
     .onMonthDay(1)
-    .atHour(1)
+    .atHour(3)
     .nearMinute(0)
     .inTimezone('Asia/Tokyo')
     .create();
-  Logger.log('Trigger created: ' + fnName + ' (monthly, 1st day at 01:00 JST)');
+  Logger.log('Trigger created: ' + fnName + ' (monthly, 1st day at 03:00 JST)');
 }
 
 /**
