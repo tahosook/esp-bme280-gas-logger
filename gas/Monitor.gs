@@ -140,7 +140,8 @@ function getAlertDateString_(decision, nowMs) {
   if (typeof getJstDateString_ === 'function') {
     return getJstDateString_(nowMs);
   }
-  return new Date().toISOString().slice(0, 10);
+  const currentMs = typeof nowMs === 'number' ? nowMs : Date.now();
+  return new Date(currentMs + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function commitMonitorUpdates_(properties, pendingUpdates) {
@@ -189,21 +190,21 @@ function recordAlertNotification_(properties, decision, conditions, dailyAlertIn
   return notification;
 }
 
-function updateMonitorState_(measurement) {
+function updateMonitorState_(measurement, preloadedConfig) {
   const conditions = evaluateMonitorConditions_(measurement);
   const properties = PropertiesService.getScriptProperties();
   const allProps = (properties && typeof properties.getProperties === 'function')
     ? properties.getProperties()
     : (properties || {});
 
-  const monitorConfig = getMonitorConfig_();
+  const mergedConfig = preloadedConfig || (typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {});
+  const monitorConfig = getMonitorConfig_(mergedConfig);
   const thresholds = monitorConfig.thresholds;
   const smoothing = monitorConfig.smoothing;
-  const mergedConfig = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
 
   const currentStates = loadMonitorStates_(allProps);
   const lastValid = loadLastValidMeasurement_(allProps);
-  const anomaly = detectAnomaly_(conditions, lastValid, getAnomalyLimits_());
+  const anomaly = detectAnomaly_(conditions, lastValid, getAnomalyLimits_(mergedConfig));
 
   const pendingUpdates = {};
 
@@ -274,8 +275,8 @@ function loadAlertSnoozeUntil_(properties) {
   return readPropertyHelper_(properties, primaryKey) || readPropertyHelper_(properties, 'MONITOR_SKIP_UNTIL');
 }
 
-function getAnomalyLimits_() {
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
+function getAnomalyLimits_(preloadedConfig) {
+  const config = preloadedConfig || (typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {});
   return {
     temp: getConfigNumber_(config, ['ANOMALY_TEMP'], 5.0),
     hum: getConfigNumber_(config, ['ANOMALY_HUM'], 30.0),
@@ -283,8 +284,8 @@ function getAnomalyLimits_() {
   };
 }
 
-function getMonitorConfig_() {
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
+function getMonitorConfig_(preloadedConfig) {
+  const config = preloadedConfig || (typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {});
   return {
     thresholds: {
       temp: {
@@ -308,7 +309,11 @@ function getMonitorConfig_() {
 
 function getConfigNumber_(config, keys, fallback) {
   for (const key of keys) {
-    const value = Number(config[key]);
+    const raw = config[key];
+    if (raw === undefined || raw === null || raw === '') {
+      continue;
+    }
+    const value = Number(raw);
     if (isFinite(value)) {
       return value;
     }
@@ -402,9 +407,10 @@ function checkWatchdog() {
 function runWatchdogCheck_() {
   const properties = PropertiesService.getScriptProperties();
   const dataSheet = getWatchdogDataSheet_(properties);
+  const mergedConfig = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
 
   const lock = LockService.getScriptLock();
-  const timeoutMs = (typeof getMergedConfig_ === 'function' && getMergedConfig_().INGEST_LOCK_TIMEOUT_MS) || 15000;
+  const timeoutMs = mergedConfig.INGEST_LOCK_TIMEOUT_MS || 15000;
   lock.waitLock(timeoutMs);
 
   try {
@@ -413,7 +419,7 @@ function runWatchdogCheck_() {
       return { timeout: false, notified: false, notification: null, elapsedMinutes: null };
     }
 
-    return evaluateWatchdogTimeout_(lastDate, properties);
+    return evaluateWatchdogTimeout_(lastDate, properties, mergedConfig);
   } finally {
     lock.releaseLock();
   }
@@ -455,9 +461,9 @@ function getLastTimestampFromSheet_(dataSheet) {
   return lastDate;
 }
 
-function evaluateWatchdogTimeout_(lastDate, properties) {
+function evaluateWatchdogTimeout_(lastDate, properties, preloadedConfig) {
   const elapsedMinutes = (Date.now() - lastDate.getTime()) / (1000 * 60);
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
+  const config = preloadedConfig || (typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {});
   const timeoutMinutes = getConfigNumber_(config, ['WATCHDOG_TIMEOUT_MIN'], 4320);
 
   if (elapsedMinutes < timeoutMinutes) {

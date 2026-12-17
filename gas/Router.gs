@@ -41,17 +41,18 @@ function doGet() {
     const properties = PropertiesService.getScriptProperties();
     const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
     const apiTokenKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.apiToken) || 'API_TOKEN';
-    const sheetNameKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.sheetName) || 'SHEET_NAME';
 
     const spreadsheetId = properties.getProperty(spreadsheetIdKey);
     const apiToken = properties.getProperty(apiTokenKey);
-    const sheetName = properties.getProperty(sheetNameKey) || 'RawData';
 
     if (!spreadsheetId || !apiToken) {
       return readinessResponse_(false);
     }
 
-    const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(sheetName);
+    const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+    const sheet = typeof getRawDataSheet_ === 'function'
+      ? getRawDataSheet_(spreadsheet, properties)
+      : spreadsheet.getSheetByName('RawData');
     return readinessResponse_(!!sheet);
   } catch (error) {
     console.error('not_ready');

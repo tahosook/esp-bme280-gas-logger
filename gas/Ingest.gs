@@ -125,12 +125,12 @@ function isDuplicateMeasurement_(sheet, payload, dupWindowSec, now) {
       lastHum === payload.hum;
 }
 
-function applyMonitorStateSafely_(sheet, lastAppendedRow, payload) {
+function applyMonitorStateSafely_(sheet, lastAppendedRow, payload, preloadedConfig) {
   if (typeof updateMonitorState_ !== 'function') {
     return;
   }
   try {
-    const monitorResult = updateMonitorState_(payload);
+    const monitorResult = updateMonitorState_(payload, preloadedConfig);
     if (!monitorResult) {
       return;
     }
@@ -311,7 +311,7 @@ function checkAndAppendMeasurement_(payload, properties) {
     const targetRow = sheet.getLastRow() + 1;
     appendMeasurementRowWithFormat_(sheet, targetRow, now, payload);
     resetWatchdogSafely_();
-    applyMonitorStateSafely_(sheet, targetRow, payload);
+    applyMonitorStateSafely_(sheet, targetRow, payload, config);
 
     return true;
   } finally {

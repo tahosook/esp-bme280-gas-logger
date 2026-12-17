@@ -57,7 +57,7 @@ function getMergedConfig_() {
   const sheetConfig = getSheetConfig_();
   for (const key of Object.keys(sheetConfig)) {
     const raw = sheetConfig[key];
-    if (['WATCHDOG_TIMEOUT_MIN', 'MONITOR_CONSECUTIVE_K', 'SENSOR_DUPLICATION_WINDOW_SECONDS', 'INGEST_LOCK_TIMEOUT_MS', 'LINE_LOCK_TIMEOUT_MS', 'SKIP_HOURS', 'SKIP_UNTIL_HOUR', 'ALERT_COOLDOWN_MIN', 'ALERT_MAX_DAILY_COUNT'].indexOf(key) >= 0) {
+    if (['WATCHDOG_TIMEOUT_MIN', 'MONITOR_CONSECUTIVE_K', 'SENSOR_DUPLICATION_WINDOW_SECONDS', 'INGEST_LOCK_TIMEOUT_MS', 'LINE_LOCK_TIMEOUT_MS', 'SKIP_HOURS', 'SKIP_UNTIL_HOUR', 'ALERT_COOLDOWN_MIN', 'ALERT_MAX_DAILY_COUNT', 'ARCHIVE_RETENTION_MONTHS'].indexOf(key) >= 0) {
       const parsed = parseInt(raw, 10);
       if (!isNaN(parsed)) {
         config[key] = parsed;
