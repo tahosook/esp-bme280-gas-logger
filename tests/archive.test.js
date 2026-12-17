@@ -521,15 +521,22 @@ describe('writeToArchiveSheets_ row expansion', () => {
     expect(callOrder).toEqual([['setNumberFormat', 'yyyy-MM-dd HH:mm:ss'], ['setValues']]);
   });
 
-  it('should log error and continue writing if setNumberFormat throws during archive', () => {
+  it('should throw and NOT purge sourceSheet if setNumberFormat throws during archive', () => {
     const origLogError = global.logError_;
+    const origDate = global.Date;
+    const origProps = global.PropertiesService;
+    const origApp = global.SpreadsheetApp;
+    const origGetRaw = global.getRawDataSheet_;
+
     const logged = [];
     global.logError_ = jest.fn().mockImplementation((op, target, code, err) => {
       logged.push({ op, target, code, err });
     });
+    global.Date = fixedDate('2026-08-15T00:00:00Z');
 
     try {
       const setValues = jest.fn();
+      const deleteRows = jest.fn();
       const mockTargetSheet = {
         getLastRow: jest.fn().mockReturnValue(1),
         getMaxRows: jest.fn().mockReturnValue(500),
@@ -547,23 +554,155 @@ describe('writeToArchiveSheets_ row expansion', () => {
         }),
         appendRow: jest.fn()
       };
-      const mockArchiveSpreadsheet = {
-        getSheetByName: jest.fn().mockReturnValue(mockTargetSheet),
-        insertSheet: jest.fn()
+      const mockSourceSheet = {
+        getLastRow: jest.fn().mockReturnValue(2),
+        getLastColumn: jest.fn().mockReturnValue(5),
+        getRange: jest.fn().mockReturnValue({
+          getValues: jest.fn().mockReturnValue([
+            [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, '']
+          ])
+        }),
+        deleteRows
       };
-      const groupedData = new Map([
-        ['2026-05', [[new Date('2026-05-01T00:00:00Z'), 20, 1010, 50, '']]]
-      ]);
+      const mockArchiveSpreadsheet = {
+        getSheetByName: jest.fn().mockImplementation((name) => {
+          if (name === 'Config') return { getDataRange: () => ({ getValues: () => [] }) };
+          return mockTargetSheet;
+        }),
+        insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+      };
 
-      const total = writeToArchiveSheets_(mockArchiveSpreadsheet, groupedData, ['2026-05']);
-      expect(total).toBe(1);
+      global.PropertiesService = {
+        getScriptProperties: jest.fn().mockReturnValue({
+          getProperty: jest.fn().mockImplementation((key) => {
+            if (key === 'SPREADSHEET_ID') return 'mock_id';
+            if (key === 'SHEET_NAME') return 'RawData';
+            return null;
+          }),
+          getProperties: jest.fn().mockReturnValue({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = {
+        openById: jest.fn().mockReturnValue(mockArchiveSpreadsheet)
+      };
+      global.getRawDataSheet_ = jest.fn().mockReturnValue(mockSourceSheet);
+
+      expect(() => runDataArchive_()).toThrow('archive format failed');
+      expect(setValues).not.toHaveBeenCalled();
+      expect(deleteRows).not.toHaveBeenCalled();
+      expect(logged.some(e => e.op === 'data_archive' && e.code === 'timestamp_format_failed')).toBe(true);
+    } finally {
+      global.logError_ = origLogError;
+      global.Date = origDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
+    }
+  });
+
+  it('should throw and NOT purge sourceSheet if post-write timestamp verification fails', () => {
+    const origLogError = global.logError_;
+    const origDate = global.Date;
+    const origProps = global.PropertiesService;
+    const origApp = global.SpreadsheetApp;
+    const origGetRaw = global.getRawDataSheet_;
+
+    const logged = [];
+    global.logError_ = jest.fn().mockImplementation((op, target, code, err) => {
+      logged.push({ op, target, code, err });
+    });
+    global.Date = fixedDate('2026-08-15T00:00:00Z');
+
+    try {
+      const setValues = jest.fn();
+      const deleteRows = jest.fn();
+      const mockTargetSheet = {
+        getLastRow: jest.fn().mockReturnValue(1),
+        getMaxRows: jest.fn().mockReturnValue(500),
+        insertRowsAfter: jest.fn(),
+        getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+          if (c === 1 && numCols === 1) {
+            return {
+              setNumberFormat: jest.fn(),
+              getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()])),
+              getNumberFormats: jest.fn().mockReturnValue(Array(numRows).fill(['yyyy/MM/dd HH:mm:ss'])),
+              getDisplayValues: jest.fn().mockReturnValue(Array(numRows).fill(['2026/05/15 19:00:00']))
+            };
+          }
+          return { setValues };
+        }),
+        appendRow: jest.fn()
+      };
+      const mockSourceSheet = {
+        getLastRow: jest.fn().mockReturnValue(2),
+        getLastColumn: jest.fn().mockReturnValue(5),
+        getRange: jest.fn().mockReturnValue({
+          getValues: jest.fn().mockReturnValue([
+            [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, '']
+          ])
+        }),
+        deleteRows
+      };
+      const mockArchiveSpreadsheet = {
+        getSheetByName: jest.fn().mockImplementation((name) => {
+          if (name === 'Config') return { getDataRange: () => ({ getValues: () => [] }) };
+          return mockTargetSheet;
+        }),
+        insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+      };
+
+      global.PropertiesService = {
+        getScriptProperties: jest.fn().mockReturnValue({
+          getProperty: jest.fn().mockImplementation((key) => {
+            if (key === 'SPREADSHEET_ID') return 'mock_id';
+            if (key === 'SHEET_NAME') return 'RawData';
+            return null;
+          }),
+          getProperties: jest.fn().mockReturnValue({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = {
+        openById: jest.fn().mockReturnValue(mockArchiveSpreadsheet)
+      };
+      global.getRawDataSheet_ = jest.fn().mockReturnValue(mockSourceSheet);
+
+      expect(() => runDataArchive_()).toThrow(/Timestamp numberFormat verification failed/);
       expect(setValues).toHaveBeenCalledTimes(1);
-      expect(logged.length).toBe(1);
-      expect(logged[0]).toMatchObject({
-        op: 'data_archive',
-        target: 'Raw_202605',
-        code: 'timestamp_format_failed'
-      });
+      expect(deleteRows).not.toHaveBeenCalled();
+      expect(logged.some(e => e.op === 'data_archive' && e.code === 'timestamp_format_verify_failed')).toBe(true);
+    } finally {
+      global.logError_ = origLogError;
+      global.Date = origDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
+    }
+  });
+
+  it('should throw and NOT purge sourceSheet if post-write display value is slash format', () => {
+    const mockTargetSheet = {
+      getLastRow: jest.fn().mockReturnValue(1),
+      getMaxRows: jest.fn().mockReturnValue(500),
+      insertRowsAfter: jest.fn(),
+      getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+        if (c === 1 && numCols === 1) {
+          return {
+            setNumberFormat: jest.fn(),
+            getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()])),
+            getNumberFormats: jest.fn().mockReturnValue(Array(numRows).fill(['yyyy-MM-dd HH:mm:ss'])),
+            getDisplayValues: jest.fn().mockReturnValue(Array(numRows).fill(['2026/05/15 19:00:00']))
+          };
+        }
+        return { setValues: jest.fn() };
+      }),
+      appendRow: jest.fn()
+    };
+    const origLogError = global.logError_;
+    global.logError_ = jest.fn();
+    try {
+      expect(() => {
+        verifyArchiveTimestampFormat_(mockTargetSheet.getRange(2, 1, 1, 1), 'Raw_202605');
+      }).toThrow(/Timestamp display verification failed/);
     } finally {
       global.logError_ = origLogError;
     }

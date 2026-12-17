@@ -19,6 +19,36 @@ function applyArchiveTimestampFormat_(targetSheet, startRow, numRows, targetShee
     if (typeof logError_ === 'function') {
       logError_('data_archive', targetSheetName, 'timestamp_format_failed', formatError);
     }
+    throw formatError;
+  }
+}
+
+function verifyArchiveTimestampFormat_(verifyRangeObj, targetSheetName) {
+  const expectedFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  if (typeof verifyRangeObj.getNumberFormats === 'function') {
+    const formats = verifyRangeObj.getNumberFormats();
+    for (let i = 0; i < formats.length; i += 1) {
+      if (formats[i][0] !== expectedFormat) {
+        const error = new Error(`Timestamp numberFormat verification failed for ${targetSheetName} at offset ${i}: ${formats[i][0]}`);
+        if (typeof logError_ === 'function') {
+          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
+        }
+        throw error;
+      }
+    }
+  }
+  if (typeof verifyRangeObj.getDisplayValues === 'function') {
+    const displays = verifyRangeObj.getDisplayValues();
+    for (let i = 0; i < displays.length; i += 1) {
+      const displayVal = String(displays[i][0] || '');
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+        const error = new Error(`Timestamp display verification failed for ${targetSheetName} at offset ${i}: ${displayVal}`);
+        if (typeof logError_ === 'function') {
+          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
+        }
+        throw error;
+      }
+    }
   }
 }
 
@@ -56,7 +86,8 @@ function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths
   // Phase 3: Verifies (Reads)
   let totalArchived = 0;
   for (const op of sheetsToProcess) {
-    const verifyRange = op.targetSheet.getRange(op.startRow, 1, op.rows.length, 1).getValues();
+    const verifyRangeObj = op.targetSheet.getRange(op.startRow, 1, op.rows.length, 1);
+    const verifyRange = verifyRangeObj.getValues();
     if (verifyRange.length !== op.rows.length) {
       const error = new Error(`Verification failed for ${op.yearMonth}. Expected ${op.rows.length} rows, got ${verifyRange.length}`);
       if (typeof logError_ === 'function') {
@@ -64,6 +95,7 @@ function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths
       }
       throw error;
     }
+    verifyArchiveTimestampFormat_(verifyRangeObj, op.targetSheetName);
     totalArchived += op.rows.length;
   }
 
@@ -264,6 +296,7 @@ if (typeof module !== 'undefined' && module.exports) {
     archiveOldData,
     updateDailyLastRowAfterPurge_,
     applyArchiveTimestampFormat_,
+    verifyArchiveTimestampFormat_,
     writeToArchiveSheets_,
     getArchiveSpreadsheets_,
     runDataArchive_,

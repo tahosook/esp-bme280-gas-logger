@@ -72,6 +72,14 @@ function createGasMockEnvironment(options = {}) {
         maxRows += howMany;
         sheetOperations.push({ op: 'insertRowsAfter', sheetName, afterPosition, howMany });
       },
+      deleteRow(rowPosition) {
+        rowsArray.splice(rowPosition - 1, 1);
+        sheetOperations.push({ op: 'deleteRow', sheetName, rowPosition });
+      },
+      deleteRows(rowPosition, howMany) {
+        rowsArray.splice(rowPosition - 1, howMany);
+        sheetOperations.push({ op: 'deleteRows', sheetName, rowPosition, howMany });
+      },
       getRange(row, col, numRows = 1, numCols = 1) {
         return {
           getValues() {

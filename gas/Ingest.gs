@@ -189,26 +189,72 @@ function logIngestFormatError_(errorCode, formatError) {
 function applyTimestampFormatWithRetry_(sheet, row, maxAttempts) {
   const format = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
   const attempts = (typeof maxAttempts === 'number' && maxAttempts > 0) ? Math.floor(maxAttempts) : 2;
+  let lastError = null;
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       sheet.getRange(row, 1).setNumberFormat(format);
-      return true;
+      return { applied: true, skippedTypedColumn: false };
     } catch (formatError) {
+      lastError = formatError;
       if (isTypedColumnFormatError_(formatError)) {
         logIngestFormatError_('typed_column_format_skipped', formatError);
-        return false;
+        return { applied: false, skippedTypedColumn: true, error: formatError };
       }
-      if (attempt === attempts - 1) {
-        logIngestFormatError_('timestamp_format_failed', formatError);
-        return false;
-      }
-      if (typeof Utilities !== 'undefined' && typeof Utilities.sleep === 'function') {
+      if (attempt < attempts - 1 && typeof Utilities !== 'undefined' && typeof Utilities.sleep === 'function') {
         Utilities.sleep(200);
       }
     }
   }
-  return false;
+
+  logIngestFormatError_('timestamp_format_failed', lastError);
+  return { applied: false, skippedTypedColumn: false, error: lastError };
+}
+
+function hasValidTimestampDisplay_(sheet, row, expectedFormat) {
+  const range = sheet.getRange(row, 1, 1, 1);
+  if (typeof range.getNumberFormats === 'function') {
+    const formats = range.getNumberFormats();
+    if (formats && formats[0] && formats[0][0] !== expectedFormat) {
+      return false;
+    }
+  }
+  if (typeof range.getDisplayValues === 'function') {
+    const displays = range.getDisplayValues();
+    const displayVal = (displays && displays[0] && displays[0][0] !== undefined) ? String(displays[0][0]) : '';
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function rollbackUnformattedRow_(sheet, row) {
+  if (typeof sheet.deleteRow === 'function') {
+    sheet.deleteRow(row);
+  } else if (typeof sheet.deleteRows === 'function') {
+    sheet.deleteRows(row, 1);
+  }
+}
+
+function verifyAndEnsureTimestampFormat_(sheet, row) {
+  const expectedFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  if (hasValidTimestampDisplay_(sheet, row, expectedFormat)) {
+    return;
+  }
+
+  const retryResult = applyTimestampFormatWithRetry_(sheet, row, 2);
+  if (retryResult.skippedTypedColumn) {
+    return;
+  }
+  if (retryResult.applied && hasValidTimestampDisplay_(sheet, row, expectedFormat)) {
+    return;
+  }
+
+  const verifyError = retryResult.error || new Error('Timestamp format verification failed after write');
+  logIngestFormatError_('timestamp_format_verification_failed', verifyError);
+  rollbackUnformattedRow_(sheet, row);
+  throw verifyError;
 }
 
 function ensureSheetRowCapacity_(sheet, targetRow) {
@@ -218,6 +264,32 @@ function ensureSheetRowCapacity_(sheet, targetRow) {
   const maxRows = sheet.getMaxRows();
   if (maxRows > 0 && maxRows < targetRow) {
     sheet.insertRowsAfter(maxRows, targetRow - maxRows);
+  }
+}
+
+function resetWatchdogSafely_() {
+  if (typeof resetWatchdogState_ !== 'function') {
+    return;
+  }
+  try {
+    resetWatchdogState_();
+  } catch (error) {
+    if (typeof logError_ === 'function') {
+      logError_('ingest', 'watchdog', 'watchdog_reset_failed', error);
+    }
+  }
+}
+
+function appendMeasurementRowWithFormat_(sheet, targetRow, now, payload) {
+  ensureSheetRowCapacity_(sheet, targetRow);
+  const formatResult = applyTimestampFormatWithRetry_(sheet, targetRow, 2);
+  if (!formatResult.applied && !formatResult.skippedTypedColumn) {
+    throw formatResult.error || new Error('Timestamp format application failed');
+  }
+
+  sheet.getRange(targetRow, 1, 1, 5).setValues([[now, payload.temp, payload.press, payload.hum, '']]);
+  if (!formatResult.skippedTypedColumn) {
+    verifyAndEnsureTimestampFormat_(sheet, targetRow);
   }
 }
 
@@ -237,20 +309,8 @@ function checkAndAppendMeasurement_(payload, properties) {
     }
 
     const targetRow = sheet.getLastRow() + 1;
-    ensureSheetRowCapacity_(sheet, targetRow);
-    applyTimestampFormatWithRetry_(sheet, targetRow, 2);
-    sheet.getRange(targetRow, 1, 1, 5).setValues([[now, payload.temp, payload.press, payload.hum, '']]);
-
-    if (typeof resetWatchdogState_ === 'function') {
-      try {
-        resetWatchdogState_();
-      } catch (error) {
-        if (typeof logError_ === 'function') {
-          logError_('ingest', 'watchdog', 'watchdog_reset_failed', error);
-        }
-      }
-    }
-
+    appendMeasurementRowWithFormat_(sheet, targetRow, now, payload);
+    resetWatchdogSafely_();
     applyMonitorStateSafely_(sheet, targetRow, payload);
 
     return true;
@@ -272,7 +332,12 @@ if (typeof module !== 'undefined' && module.exports) {
     applyMonitorStateSafely_,
     isTypedColumnFormatError_,
     applyTimestampFormatWithRetry_,
+    hasValidTimestampDisplay_,
+    rollbackUnformattedRow_,
+    verifyAndEnsureTimestampFormat_,
     ensureSheetRowCapacity_,
+    resetWatchdogSafely_,
+    appendMeasurementRowWithFormat_,
     checkAndAppendMeasurement_
   };
 }

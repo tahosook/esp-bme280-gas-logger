@@ -509,6 +509,19 @@ function debugTest_showDataLifecycleStatus() {
   }
 }
 
+function classifyTimestampCellMismatch_(rawVal, displayVal) {
+  if (Object.prototype.toString.call(rawVal) !== '[object Date]') {
+    return 'invalid_type';
+  }
+  if (isNaN(rawVal.getTime())) {
+    return 'invalid_date';
+  }
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+    return 'format_mismatch';
+  }
+  return null;
+}
+
 function collectTimestampFormatMismatches_(sheet) {
   const numRows = sheet.getLastRow() - 1;
   const colRange = sheet.getRange(2, 1, numRows, 1);
@@ -516,18 +529,18 @@ function collectTimestampFormatMismatches_(sheet) {
   const displayValues = typeof colRange.getDisplayValues === 'function' ? colRange.getDisplayValues() : [];
   const numberFormats = typeof colRange.getNumberFormats === 'function' ? colRange.getNumberFormats() : [];
 
-  const expectedPattern = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
   const mismatches = [];
 
   for (let i = 0; i < values.length; i += 1) {
     const rawVal = values[i][0];
     const displayVal = (displayValues[i] && displayValues[i][0] !== undefined) ? String(displayValues[i][0]) : String(rawVal || '');
-    if (expectedPattern.test(displayVal)) {
+    const reason = classifyTimestampCellMismatch_(rawVal, displayVal);
+    if (!reason) {
       continue;
     }
     const numFmt = (numberFormats[i] && numberFormats[i][0] !== undefined) ? String(numberFormats[i][0]) : '(unknown)';
     const valueType = Object.prototype.toString.call(rawVal) === '[object Date]' ? 'Date' : typeof rawVal;
-    mismatches.push({ row: i + 2, display: displayVal, type: valueType, numberFormat: numFmt });
+    mismatches.push({ row: i + 2, display: displayVal, type: valueType, numberFormat: numFmt, reason });
   }
 
   return { totalRows: numRows, mismatchCount: mismatches.length, mismatches };
@@ -560,7 +573,7 @@ function debugTest_inspectRawDataTimestampFormats() {
     const previewCount = Math.min(summary.mismatches.length, 50);
     for (let i = 0; i < previewCount; i += 1) {
       const m = summary.mismatches[i];
-      Logger.log(` - 行 ${m.row}: 表示="${m.display}" | 内部型=${m.type} | numberFormat="${m.numberFormat}"`);
+      Logger.log(` - 行 ${m.row}: 表示="${m.display}" | 内部型=${m.type} | 理由=${m.reason} | numberFormat="${m.numberFormat}"`);
     }
     if (summary.mismatches.length > 50) {
       Logger.log(` ...他 ${summary.mismatches.length - 50} 件（先頭50件のみ表示）`);
@@ -591,6 +604,7 @@ if (typeof module !== 'undefined' && module.exports) {
     debugTest_clearErrorLogs,
     debugTest_simulateSensorPost,
     debugTest_showDataLifecycleStatus,
+    classifyTimestampCellMismatch_,
     collectTimestampFormatMismatches_,
     debugTest_inspectRawDataTimestampFormats
   };
