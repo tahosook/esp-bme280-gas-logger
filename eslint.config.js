@@ -1,1 +1,1 @@
-module.exports = [{rules: {complexity: ["warn", 12]}}];
+module.exports = [{files: ["**/*.js", "**/*.gs"], rules: {complexity: ["warn", 12]}}];

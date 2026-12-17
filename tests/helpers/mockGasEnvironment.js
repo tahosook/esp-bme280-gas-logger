@@ -238,6 +238,7 @@ function createGasMockEnvironment(options = {}) {
       return {
         waitLock(ms) {
           lockAcquired = true;
+          lockReleased = false;
           lockWaitCount += 1;
           return true;
         },
