@@ -109,6 +109,9 @@ function runSmokeTest(url, timeoutMs = 15000, maxRedirects = 5) {
     const req = https.get(url, (res) => {
       // 301, 302 リダイレクトを追跡（相対URLも正しく解決）
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        if (typeof res.resume === 'function') {
+          res.resume();
+        }
         try {
           const nextUrl = new URL(res.headers.location, url).toString();
           runSmokeTest(nextUrl, timeoutMs, maxRedirects - 1)

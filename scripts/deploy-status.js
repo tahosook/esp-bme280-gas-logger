@@ -67,7 +67,9 @@ function extractCommitHashFromDescription(text) {
 }
 
 function getGasDiffSinceCommit(commitHash, execFn = execSync) {
-  if (!commitHash) return null;
+  if (typeof commitHash !== 'string' || !/^[0-9a-f]{4,40}$/i.test(commitHash)) {
+    return null;
+  }
   try {
     // コミットがローカル Git 履歴に存在するか確認
     execFn(`git rev-parse --verify ${commitHash}^{commit}`, {

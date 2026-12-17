@@ -106,6 +106,17 @@ public:
     }
 };
 
+struct HttpSessionGuard
+{
+    HTTPClient &httpClient;
+    WiFiClientSecure &wifiClient;
+    ~HttpSessionGuard()
+    {
+        httpClient.end();
+        wifiClient.stop();
+    }
+};
+
 GasSendResult sendToGAS(float temp, float press, float hum)
 {
     JsonDocument doc;
@@ -121,6 +132,7 @@ GasSendResult sendToGAS(float temp, float press, float hum)
     String payload;
     serializeJson(doc, payload);
 
+    HttpSessionGuard sessionGuard{http, client};
     http.begin(client, GAS_URL);
     // GASはscript.google.comからscript.googleusercontent.comへ
     // 302リダイレクトするため、別ホストへの追従を許可する。
@@ -143,15 +155,11 @@ GasSendResult sendToGAS(float temp, float press, float hum)
     {
         Serial.print("[gas] connection error: ");
         Serial.println(http.errorToString(httpCode).c_str());
-        http.end();
-        client.stop();
         return GAS_SEND_RETRYABLE;
     }
 
     if (httpCode != HTTP_CODE_OK)
     {
-        http.end();
-        client.stop();
         // 4xxエラー（401, 403, 404等）は再試行しても成功しないためリトライ不要
         if (httpCode >= 400 && httpCode < 500)
         {
@@ -174,45 +182,38 @@ GasSendResult sendToGAS(float temp, float press, float hum)
         {
             Serial.print("[gas] unexpected Content-Type (not JSON): ");
             Serial.println(contentType);
-            http.end();
-            client.stop();
             return GAS_SEND_FATAL;
         }
     }
 
-    // サイズ事前検証: Content-Length が 1024 を超える場合は巨大HTMLとみなして即座に破棄
+    // サイズ事前検証: Content-Length が MAX_LIMIT を超える場合は巨大HTMLとみなして即座に破棄
     int size = http.getSize();
-    if (size > 1024)
+    if (size > static_cast<int>(BoundedResponseStream::MAX_LIMIT))
     {
         Serial.print("[gas] response too large (size=");
         Serial.print(size);
         Serial.println("); aborting");
-        http.end();
-        client.stop();
         return GAS_SEND_FATAL;
     }
 
     // レスポンス本文の読み込み:
     // Content-Length が unknown (-1) や chunked 転送の場合でも、
-    // BoundedResponseStream を介して最大 1024 バイトに制限して読み込む（getString() によるヒープ枯渇を防止）
+    // BoundedResponseStream を介して最大 MAX_LIMIT バイトに制限して読み込む（getString() によるヒープ枯渇を防止）
     BoundedResponseStream stream;
     http.writeToPrint(&stream);
 
     if (stream.overflow)
     {
         Serial.println("[gas] response exceeded 1024 bytes; aborting");
-        http.end();
-        client.stop();
         return GAS_SEND_FATAL;
     }
 
-    String response = stream.content;
     Serial.print("[gas] response: ");
-    Serial.println(response);
+    Serial.println(stream.content);
 
     GasSendResult result = GAS_SEND_FATAL;
     JsonDocument respDoc;
-    DeserializationError err = deserializeJson(respDoc, response);
+    DeserializationError err = deserializeJson(respDoc, stream.content);
     if (!err && respDoc["ok"].is<bool>())
     {
         if (respDoc["ok"].as<bool>())
@@ -231,7 +232,5 @@ GasSendResult sendToGAS(float temp, float press, float hum)
         result = GAS_SEND_FATAL;
     }
 
-    http.end();
-    client.stop();
     return result;
 }

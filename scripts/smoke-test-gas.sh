@@ -34,9 +34,10 @@ if [ "${1:-}" = "--write" ]; then
         exit 2
     fi
 
+    valid_payload=$(API_TOKEN="$API_TOKEN" node -e 'process.stdout.write(JSON.stringify({api_version:1,token:process.env.API_TOKEN,temp:24.5,press:1012.3,hum:55.8}))')
     valid_response=$(curl -L --silent --show-error --fail \
         -H 'Content-Type: application/json' \
-        --data-binary "{\"api_version\":1,\"token\":\"$API_TOKEN\",\"temp\":24.5,\"press\":1012.3,\"hum\":55.8}" \
+        --data-binary "$valid_payload" \
         "$GAS_URL")
     if [ "$valid_response" != '{"ok":true}' ]; then
         echo "正常POSTに失敗しました: $valid_response" >&2

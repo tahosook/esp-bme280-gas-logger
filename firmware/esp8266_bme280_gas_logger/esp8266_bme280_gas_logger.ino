@@ -17,9 +17,17 @@ void initGAS();
 GasSendResult sendToGAS(float temp, float press, float hum);
 
 // タイムアウトと再試行回数の定義
-#define WIFI_TIMEOUT_MS   30000
-#define HTTP_TIMEOUT_MS   15000  // 発熱・待機時間抑制のため15秒に短縮
-#define MAX_SEND_RETRIES  3
+#define WIFI_TIMEOUT_MS    30000
+#define HTTP_TIMEOUT_MS    15000  // 発熱・待機時間抑制のため15秒に短縮
+#define MAX_SEND_RETRIES   3
+#define SLEEP_DURATION_US  (5ULL * 60ULL * 1000000ULL)
+
+void enterDeepSleep(const char *message)
+{
+    Serial.println(message);
+    ESP.deepSleep(SLEEP_DURATION_US, WAKE_RF_DEFAULT);
+    delay(100);
+}
 
 void setup()
 {
@@ -27,9 +35,7 @@ void setup()
     Serial.println("[bme280] initializing");
     if (!initBME280_I2C())
     {
-        Serial.println("[sleep] sensor init failed; entering deep sleep (300s)");
-        ESP.deepSleep(5 * 60 * 1000 * 1000, WAKE_RF_DEFAULT);
-        delay(100);
+        enterDeepSleep("[sleep] sensor init failed; entering deep sleep (300s)");
         return;
     }
 
@@ -38,9 +44,7 @@ void setup()
     if (!readBME280_I2C())
     {
         Serial.println("[bme280] read failed");
-        Serial.println("[sleep] sensor read failed; entering deep sleep (300s)");
-        ESP.deepSleep(5 * 60 * 1000 * 1000, WAKE_RF_DEFAULT);
-        delay(100);
+        enterDeepSleep("[sleep] sensor read failed; entering deep sleep (300s)");
         return;
     }
 
@@ -100,7 +104,5 @@ void loop()
         Serial.println("[gas] FAILED: send aborted or exhausted");
     }
 
-    Serial.println("[sleep] entering deep sleep (300s)");
-    ESP.deepSleep(5 * 60 * 1000 * 1000, WAKE_RF_DEFAULT);
-    delay(100);
+    enterDeepSleep("[sleep] entering deep sleep (300s)");
 }
