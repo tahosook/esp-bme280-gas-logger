@@ -51,14 +51,26 @@ function createGasMockEnvironment(options = {}) {
   const logEntries = [];
   const errorLogs = [];
   const triggers = options.triggers ? [...options.triggers] : [];
+  const sheetOperations = [];
+  const sleepCalls = [];
 
   function createSheetMock(sheetName, rowsArray, failAppendFlag) {
+    let maxRows = options.initialMaxRows || 1000;
+    const cellFormats = new Map();
+
     return {
       getName() {
         return sheetName;
       },
       getLastRow() {
         return rowsArray.length;
+      },
+      getMaxRows() {
+        return maxRows;
+      },
+      insertRowsAfter(afterPosition, howMany) {
+        maxRows += howMany;
+        sheetOperations.push({ op: 'insertRowsAfter', sheetName, afterPosition, howMany });
       },
       getRange(row, col, numRows = 1, numCols = 1) {
         return {
@@ -73,8 +85,41 @@ function createGasMockEnvironment(options = {}) {
             }
             return slice;
           },
+          getDisplayValues() {
+            const slice = [];
+            for (let r = row - 1; r < row - 1 + numRows; r += 1) {
+              const rowSlice = [];
+              for (let c = col - 1; c < col - 1 + numCols; c += 1) {
+                const val = rowsArray[r] ? rowsArray[r][c] : '';
+                if (val instanceof Date && !isNaN(val.getTime())) {
+                  const fmt = cellFormats.get(`${r + 1}:${c + 1}`) || 'yyyy/MM/dd HH:mm:ss';
+                  rowSlice.push(Utilities.formatDate(val, 'Asia/Tokyo', fmt));
+                } else {
+                  rowSlice.push(val === null || val === undefined ? '' : String(val));
+                }
+              }
+              slice.push(rowSlice);
+            }
+            return slice;
+          },
+          getNumberFormats() {
+            const slice = [];
+            for (let r = row; r < row + numRows; r += 1) {
+              const rowSlice = [];
+              for (let c = col; c < col + numCols; c += 1) {
+                rowSlice.push(cellFormats.get(`${r}:${c}`) || 'General');
+              }
+              slice.push(rowSlice);
+            }
+            return slice;
+          },
           setNumberFormat(format) {
-            // noop or record
+            sheetOperations.push({ op: 'setNumberFormat', sheetName, row, col, numRows, numCols, format });
+            for (let r = row; r < row + numRows; r += 1) {
+              for (let c = col; c < col + numCols; c += 1) {
+                cellFormats.set(`${r}:${c}`, format);
+              }
+            }
           },
           getValue() {
             return (rowsArray[row - 1] && rowsArray[row - 1][col - 1] !== undefined) ? rowsArray[row - 1][col - 1] : null;
@@ -88,6 +133,7 @@ function createGasMockEnvironment(options = {}) {
             if (failAppendFlag && failAppendFlag()) {
               throw new Error(`Simulated append failure on ${sheetName}`);
             }
+            sheetOperations.push({ op: 'setValues', sheetName, row, col, numRows, numCols });
             for (let r = 0; r < numRows; r += 1) {
               for (let c = 0; c < numCols; c += 1) {
                 if (!rowsArray[row - 1 + r]) {
@@ -234,8 +280,12 @@ function createGasMockEnvironment(options = {}) {
       if (format === 'yyyy-MM') return `${year}-${month}`;
       if (format === 'yyyy-MM-dd') return `${year}-${month}-${day}`;
       if (format === 'yyyy-MM-dd HH:mm:ss') return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+      if (format === 'yyyy/MM/dd HH:mm:ss') return `${year}/${month}/${day} ${hours}:${minutes}:${seconds}`;
       if (format === 'MM/dd HH:mm') return `${month}/${day} ${hours}:${minutes}`;
       return `${year}-${month}-${day}`;
+    },
+    sleep(ms) {
+      sleepCalls.push(ms);
     }
   };
 
@@ -297,6 +347,8 @@ function createGasMockEnvironment(options = {}) {
     logEntries,
     errorLogs,
     triggers,
+    sheetOperations,
+    sleepCalls,
     getLockStatus: () => ({ lockAcquired, lockReleased, lockWaitCount }),
     setFailDailyAppend: (fail) => { failDailyAppend = fail; },
     setFailMonthlyAppend: (fail) => { failMonthlyAppend = fail; },

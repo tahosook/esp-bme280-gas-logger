@@ -174,6 +174,53 @@ function getIngestSheet_(properties) {
   return sheet;
 }
 
+function isTypedColumnFormatError_(error) {
+  const message = error && error.message ? String(error.message) : String(error || '');
+  const lower = message.toLowerCase();
+  return message.indexOf('型付きの列') !== -1 || lower.indexOf('typed column') !== -1;
+}
+
+function logIngestFormatError_(errorCode, formatError) {
+  if (typeof logError_ === 'function') {
+    logError_('ingest', 'sheet_format', errorCode, formatError);
+  }
+}
+
+function applyTimestampFormatWithRetry_(sheet, row, maxAttempts) {
+  const format = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  const attempts = (typeof maxAttempts === 'number' && maxAttempts > 0) ? Math.floor(maxAttempts) : 2;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      sheet.getRange(row, 1).setNumberFormat(format);
+      return true;
+    } catch (formatError) {
+      if (isTypedColumnFormatError_(formatError)) {
+        logIngestFormatError_('typed_column_format_skipped', formatError);
+        return false;
+      }
+      if (attempt === attempts - 1) {
+        logIngestFormatError_('timestamp_format_failed', formatError);
+        return false;
+      }
+      if (typeof Utilities !== 'undefined' && typeof Utilities.sleep === 'function') {
+        Utilities.sleep(200);
+      }
+    }
+  }
+  return false;
+}
+
+function ensureSheetRowCapacity_(sheet, targetRow) {
+  if (typeof sheet.getMaxRows !== 'function' || typeof sheet.insertRowsAfter !== 'function') {
+    return;
+  }
+  const maxRows = sheet.getMaxRows();
+  if (maxRows > 0 && maxRows < targetRow) {
+    sheet.insertRowsAfter(maxRows, targetRow - maxRows);
+  }
+}
+
 function checkAndAppendMeasurement_(payload, properties) {
   const sheet = getIngestSheet_(properties);
   const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : (typeof DEFAULT_CONFIG !== 'undefined' ? DEFAULT_CONFIG : {});
@@ -189,15 +236,10 @@ function checkAndAppendMeasurement_(payload, properties) {
       return false;
     }
 
-    sheet.appendRow([now, payload.temp, payload.press, payload.hum, '']);
-    const lastAppendedRow = sheet.getLastRow();
-    try {
-      sheet.getRange(lastAppendedRow, 1).setNumberFormat('yyyy-MM-dd HH:mm:ss');
-    } catch (formatError) {
-      if (typeof logError_ === 'function') {
-        logError_('ingest', 'sheet_format', 'typed_column_format_skipped', formatError);
-      }
-    }
+    const targetRow = sheet.getLastRow() + 1;
+    ensureSheetRowCapacity_(sheet, targetRow);
+    applyTimestampFormatWithRetry_(sheet, targetRow, 2);
+    sheet.getRange(targetRow, 1, 1, 5).setValues([[now, payload.temp, payload.press, payload.hum, '']]);
 
     if (typeof resetWatchdogState_ === 'function') {
       try {
@@ -209,7 +251,7 @@ function checkAndAppendMeasurement_(payload, properties) {
       }
     }
 
-    applyMonitorStateSafely_(sheet, lastAppendedRow, payload);
+    applyMonitorStateSafely_(sheet, targetRow, payload);
 
     return true;
   } finally {
@@ -228,6 +270,9 @@ if (typeof module !== 'undefined' && module.exports) {
     isDuplicateMeasurement_,
     getIngestSheet_,
     applyMonitorStateSafely_,
+    isTypedColumnFormatError_,
+    applyTimestampFormatWithRetry_,
+    ensureSheetRowCapacity_,
     checkAndAppendMeasurement_
   };
 }

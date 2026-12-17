@@ -7,6 +7,21 @@ function archiveOldData() {
   return runDataArchive_();
 }
 
+function applyArchiveTimestampFormat_(targetSheet, startRow, numRows, targetSheetName) {
+  const timestampFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  const tsRange = targetSheet.getRange(startRow, 1, numRows, 1);
+  if (!tsRange || typeof tsRange.setNumberFormat !== 'function') {
+    return;
+  }
+  try {
+    tsRange.setNumberFormat(timestampFormat);
+  } catch (formatError) {
+    if (typeof logError_ === 'function') {
+      logError_('data_archive', targetSheetName, 'timestamp_format_failed', formatError);
+    }
+  }
+}
+
 function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths) {
   const sheetsToProcess = sortedYearMonths.map(yearMonth => {
     const targetSheetName = 'Raw_' + yearMonth.replace('-', '');
@@ -34,6 +49,7 @@ function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths
     if (typeof op.targetSheet.insertRowsAfter === 'function' && op.currentMax < requiredRows) {
       op.targetSheet.insertRowsAfter(op.currentMax, requiredRows - op.currentMax);
     }
+    applyArchiveTimestampFormat_(op.targetSheet, op.startRow, op.rows.length, op.targetSheetName);
     op.targetSheet.getRange(op.startRow, 1, op.rows.length, op.rows[0].length).setValues(op.rows);
   }
 
@@ -247,6 +263,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     archiveOldData,
     updateDailyLastRowAfterPurge_,
+    applyArchiveTimestampFormat_,
     writeToArchiveSheets_,
     getArchiveSpreadsheets_,
     runDataArchive_,

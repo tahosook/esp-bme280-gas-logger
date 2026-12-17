@@ -482,4 +482,90 @@ describe('writeToArchiveSheets_ row expansion', () => {
     expect(total).toBe(50);
     expect(insertRowsAfter).not.toHaveBeenCalled();
   });
+
+  it('should apply yyyy-MM-dd HH:mm:ss number format to timestamp column before setValues', () => {
+    const callOrder = [];
+    const setNumberFormat = jest.fn().mockImplementation((fmt) => {
+      callOrder.push(['setNumberFormat', fmt]);
+    });
+    const setValues = jest.fn().mockImplementation(() => {
+      callOrder.push(['setValues']);
+    });
+
+    const mockTargetSheet = {
+      getLastRow: jest.fn().mockReturnValue(1),
+      getMaxRows: jest.fn().mockReturnValue(500),
+      insertRowsAfter: jest.fn(),
+      getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+        if (c === 1 && numCols === 1) {
+          return {
+            setNumberFormat,
+            getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()]))
+          };
+        }
+        return { setValues };
+      }),
+      appendRow: jest.fn()
+    };
+    const mockArchiveSpreadsheet = {
+      getSheetByName: jest.fn().mockReturnValue(null),
+      insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+    };
+    const groupedData = new Map([
+      ['2026-05', [[new Date('2026-05-01T00:00:00Z'), 20, 1010, 50, '']]]
+    ]);
+
+    const total = writeToArchiveSheets_(mockArchiveSpreadsheet, groupedData, ['2026-05']);
+    expect(total).toBe(1);
+    expect(setNumberFormat).toHaveBeenCalledWith('yyyy-MM-dd HH:mm:ss');
+    expect(callOrder).toEqual([['setNumberFormat', 'yyyy-MM-dd HH:mm:ss'], ['setValues']]);
+  });
+
+  it('should log error and continue writing if setNumberFormat throws during archive', () => {
+    const origLogError = global.logError_;
+    const logged = [];
+    global.logError_ = jest.fn().mockImplementation((op, target, code, err) => {
+      logged.push({ op, target, code, err });
+    });
+
+    try {
+      const setValues = jest.fn();
+      const mockTargetSheet = {
+        getLastRow: jest.fn().mockReturnValue(1),
+        getMaxRows: jest.fn().mockReturnValue(500),
+        insertRowsAfter: jest.fn(),
+        getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+          if (c === 1 && numCols === 1) {
+            return {
+              setNumberFormat: jest.fn().mockImplementation(() => {
+                throw new Error('archive format failed');
+              }),
+              getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()]))
+            };
+          }
+          return { setValues };
+        }),
+        appendRow: jest.fn()
+      };
+      const mockArchiveSpreadsheet = {
+        getSheetByName: jest.fn().mockReturnValue(mockTargetSheet),
+        insertSheet: jest.fn()
+      };
+      const groupedData = new Map([
+        ['2026-05', [[new Date('2026-05-01T00:00:00Z'), 20, 1010, 50, '']]]
+      ]);
+
+      const total = writeToArchiveSheets_(mockArchiveSpreadsheet, groupedData, ['2026-05']);
+      expect(total).toBe(1);
+      expect(setValues).toHaveBeenCalledTimes(1);
+      expect(logged.length).toBe(1);
+      expect(logged[0]).toMatchObject({
+        op: 'data_archive',
+        target: 'Raw_202605',
+        code: 'timestamp_format_failed'
+      });
+    } finally {
+      global.logError_ = origLogError;
+    }
+  });
 });
