@@ -21,7 +21,7 @@ ESP8266（組み込みファームウェア）と Google Apps Script（クラウ
    - `gas/` 配下の全 `.gs` ファイルは単一のグローバルスコープを共有。
    - Node.js 組み込みモジュール（`fs`, `path`, `process` 等）は存在しない。
    - トランスパイラやバンドラーは介さず、素の JavaScript (ES2019 / V8) として実行される。
-2. **ローカル / CI 環境 (Local/CI)**: Node.js 20+ / Jest / ESLint
+2. **ローカル / CI 環境 (Local/CI)**: Node.js 26+ / Jest / ESLint
    - `tests/` 配下の Jest による単体テストおよび ESLint による構文・複雑度チェックを実行。
    - `gas/` 配下の関数を CommonJS モジュールとして読み込んで検証。
 

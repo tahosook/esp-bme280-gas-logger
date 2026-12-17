@@ -47,7 +47,7 @@ APIバージョンは`1`から開始し、スプレッドシートの日時はGA
 4. Pull Requestを作成する
 5. 確認後に`main`へマージする
 
-テスト実行環境として Node.js 20+ と Jest を使用しています。
+テスト実行環境として Node.js 26+ と Jest を使用しています。
 
 ```sh
 npm run verify        # 作業完了時の一括検証（Lint + git diff + カバレッジ）
