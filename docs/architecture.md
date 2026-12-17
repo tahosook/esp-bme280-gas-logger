@@ -31,13 +31,13 @@ GAS Webアプリ（Router → LineBot）
   ↓ 状態変更・スヌーズ設定（排他制御: 2秒）
 設定・状態ストア（Script Properties / Configシート）
 
-時間主導トリガー（毎日 00:00〜01:00 JST）
+時間主導トリガー（毎日 02:00 JST）
   ↓
 GAS（DailyAggregation）
   ↓ setValues（排他制御: 15秒）
 Tier 2: Daily シート（1日1行要約）
 
-時間主導トリガー（毎月 1日 00:00〜01:00 JST）
+時間主導トリガー（毎月 1日 01:00 JST）
   ↓
 GAS（MonthlyAggregation）
   ↓ setValues（排他制御: 15秒）
@@ -47,7 +47,7 @@ GAS（DataArchive）
   ↓ 2ヶ月以前の生データを退避・書込検証・パージ
 Tier 4: Raw_YYYYMM シート（アーカイブスプレッドシート）
 
-時間主導トリガー（毎時 0分：ウォッチドッグ）
+時間主導トリガー（毎時：ウォッチドッグ）
   ↓
 GAS（Monitor 未受信判定）
   ↓ 未受信時のみ（WATCHDOG_TIMEOUT_MIN 超過）
@@ -66,13 +66,13 @@ LINE Push通知（1回通知・復帰でリセット）
   - `Monitor.gs`: 直近データ評価、状態遷移（正常⇄超過）判定、通知要否の決定、センサー未受信ウォッチドッグ、異常値判定の比較元（直近有効データ）を Script Properties で保持
   - `DailyAggregation.gs`: 日次集計（前回処理済み行以降を読み、`Daily`へ1日1行）。処理済み行番号は Script Properties（`DAILY_LAST_ROW`）で管理し、追記確定時のみ更新する
   - `MonthlyAggregation.gs`: 月次集計（`Daily`を読み、`Monthly`へ1月1行）。処理完了直後に `DataArchive.gs` を自動呼び出し
-  - `DataArchive.gs`: 直近2ヶ月以前の生データを別シート（`Raw_YYYYMM`）または外部アーカイブ用スプレッドシートへ退避・検証・安全パージするライフサイクル管理
+  - `DataArchive.gs`: 直近2ヶ月以前の生データを別シート（`Raw_YYYYMM`）または外部アーカイブ用スプレッドシートへ退避・検証・ロールバック/冪等化・安全パージするライフサイクル管理
   - `LineBot.gs`: Webhook署名検証、コマンド解析（`NOW`/`SNOOZE`/`TRENDS`/`CLEAR`）、Reply/Push送信、QuickChart 24hグラフ画像返信、Flex Message UI 構築
   - `Metrics.gs`: 不快指数 (DI)・気圧傾向差分 ($\Delta P$) 計算、翌朝8時JST計算、QuickChart URL 生成（URL 圧縮・サンプリング最適化）、5段階アラート判定などの純粋関数群
   - `Config.gs`: Script Properties / Configシートへのアクセス集約、しきい値デフォルト定義。**Configシートは `getValues()` で一括取得し、Script Properties は `getProperties()` で一括取得する**
   - `ErrorLog.gs`: 例外記録のラッパー（秘密情報をログに残さない）。ログには処理種別、対象シート/キー、エラーコードといった診断情報を残し、トークン・認可情報・機微なペイロードはマスクする
-  - `SetupTriggers.gs`: 時間主導トリガー設定および LINE 接続テスト
-  - `DebugTest.gs`: GAS エディタからワンクリック実行可能な手動デバッグ・動作検証用関数群（QuickChart URL 2,000文字検証、LINE Webhook 応答シミュレーション）
+  - `SetupTriggers.gs`: 時間主導トリガー設定、`authorizeUrlFetch`、および LINE 接続テスト
+  - `DebugTest.gs`: GAS エディタからワンクリック実行可能な手動デバッグ・動作検証用関数群（QuickChart URL 2,000文字検証、LINE Webhook 応答シミュレーション、エラーログ確認、アーカイブドライラン、書式・内部型診断等）
 - **Googleスプレッドシート（4層ストレージ階層）**:
   - **Tier 1: 生データ (`RawData`)**: `日時 | temp | press | hum | flag` の生ログ（追記専用）。デフォルトシート名は `RawData`（旧名称 `2026` または `DATA` からのフォールバックあり）、`日時` は **Date値＋表示形式 `yyyy-MM-dd HH:mm:ss`**
   - **Tier 2: 日次要約 (`Daily`)**: `日付 | temp_avg/min/max | hum_avg/min/max | press_avg/min/max | sample_count | alert_count` の日次集計（1日1行）
@@ -94,10 +94,10 @@ LINE Push通知（1回通知・復帰でリセット）
 ## 監視・通知
 
 - 監視ロジックは `Ingest.gs` が1行追記した直後に `Monitor.gs` を呼び出す（データ受信時＝5分ごとの評価）。
-- `Monitor.gs` は通知チャネルに依存しない通知要求（例: `sendAlert(text)`）だけを生成し、**実際の送信は `LineBot.gs` に委譲する**。
+- `Monitor.gs` は通知チャネルに依存しない通知要求（`buildMonitorNotification_`）だけを生成し、**実際の送信は `LineBot.gs`（`pushMonitorNotification_`）に委譲する**。
 - 状態遷移: 正常 ⇄ 超過。超過継続中は1時間クールダウン・1日上限（既定5通）の範囲内で通知し、正常域への復帰時はヒステリシス幅でフラッピングを防ぐ。
 - 気温・湿度・簡易暑さ指数の各条件は独立に評価し、いずれか1つでも超過で通知対象とする（OR条件）。
-- 簡易暑さ指数（不快指数DI）: `DI = 0.81×気温 + 0.01×湿度×(0.99×気温 − 14.3) + 46.3`。通知文面・列名では「公式WBGTとは異なる自宅用の目安」と表記する。
+- 簡易暑さ指数（不快指数DI）: `DI = 0.81×気温 + 0.01×湿度×(0.99×気温 − 14.3) + 46.3`（LINE カード上では「快適度」として表示）。
 - 監視閾値（決定済み）: 気温 **29.0℃** / 簡易暑さ指数（DI）**79.0** 超過（湿度は無効化・上限100.0%設定）。
 - 平滑化方式（決定済み）: **直近K件連続超過、K=2**（Configで可変）。
 - ヒステリシス幅（決定済み）: 復帰 = 超過しきい値 − 幅（気温 **1.0℃** / 湿度 **5%** / 簡易暑さ指数 **1.0**）。
@@ -145,7 +145,7 @@ LINE Push通知（1回通知・復帰でリセット）
 - センサー受信と LINE Webhook は同じ `doPost` 入口に非同期で到達し得るため、**Spreadsheetへの書き込み/読み取りを伴うクリティカルセクション** で `LockService` を用いる。
 - ロック対象: Ingest の「最終行取得→重複判定→書込」、DailyAggregation / MonthlyAggregation の集計処理、LineBot の状態変更。
 - ロックは最小時間で取得し、タイムアウトは用途で切り替える。センサー受信・集計処理は **15秒（15000ms）**、LINE Webhook（状態変更）は **2秒（2000ms）** とする。取得失敗時は `internal_error` で制御する。
-- LINE Webhook は `X-Line-Signature` ヘッダー（チャネルシークレットによるHMAC-SHA256署名）を検証してから処理する。
+- LINE Webhook は、`X-Line-Signature` ヘッダー／パラメータが付与されている場合にチャネルシークレットによる HMAC-SHA256 署名を検証してから処理する（GAS Web App の `doPost(e)` が標準で HTTP ヘッダーを渡さない制約への対応）。
 - ログにはHTTPメソッドとURLのホスト部分程度のみ出力し、ヘッダー・トークン・ペイロード・LINE秘密情報は出力しない（`ErrorLog.gs`）。
 - WiFi認証情報、GAS URL、APIトークン、LINE秘密情報はローカルの無視対象ファイルで管理し、Publicリポジトリへコミットしない。
 

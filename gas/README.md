@@ -22,6 +22,9 @@ GASエディタの **プロジェクトの設定 → スクリプト プロパ�
 | `ALERT_SNOOZE_UNTIL` | LINEスヌーズ停止期限（エポックミリ秒。`MONITOR_SKIP_UNTIL`も互換対応） |
 | `ALERT_LAST_SENT_TIME` | 直近のアラートPush送信時刻（エポックミリ秒。クールダウン判定用） |
 | `ALERT_COUNT_TODAY` | 当日のアラート送信件数（JSON: `{"date":"YYYY-MM-DD","count":N}`。1日上限ガード用） |
+| `MONITOR_STATE_*` | 監視状態キャッシュ（`temp`, `hum`, `discomfortIndex` ごとの JSON 文字列） |
+| `MONITOR_LAST_VALID_payload` | 直近の有効測定値キャッシュ（JSON 文字列、急変検知比較元） |
+| `ERROR_LOG_ENTRIES` | エラーログ履歴（JSON 配列、直近最大 100 件） |
 
 スプレッドシートとGASプロジェクトのタイムゾーンは`Asia/Tokyo`に設定します。コード側では`Date`オブジェクトを書き込み、セルの表示形式を`yyyy-MM-dd HH:mm:ss`（例：`2026-08-10 01:42:09`）に設定して追記します。
 
@@ -74,9 +77,12 @@ GASコードのローカル検証は Node.js 20+ と Jest による単体テス�
 ```sh
 npm run verify        # 作業完了時の一括検証（Lint + git diff + カバレッジ）
 npm test              # 単体テスト実行（Jest）
+npm run test:coverage # カバレッジ付き単体テスト実行
 npm test -- <pattern> # 特定テストの高速実行（例: npm test -- alert）
 npm run test:watch    # 開発中の変更監視テスト
-npm run lint          # ESLint検査（complexity 12 基準）
+npm run lint          # ESLint検査（complexity 12 基準、警告 0 強制）
+npm run deploy:status # 現在の GAS デプロイ状態確認
+npm run deploy        # 自動デプロイ（verify + push + version + redeploy + smoke test）
 ```
 
 本番デプロイ後のスモークテストは、URLだけを指定するとReady確認と不正トークン確認を実行します。

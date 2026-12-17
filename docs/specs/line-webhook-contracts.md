@@ -21,8 +21,8 @@ flowchart TD
 
 ### 署名検証とセキュリティ
 1. **HMAC-SHA256 署名検証**:
-   - HTTP リクエストヘッダー（またはクエリパラメータ）の `X-Line-Signature` を抽出。
-   - `LINE_CHANNEL_SECRET` を鍵としてリクエストボディの HMAC-SHA256 ダイジェストを計算し、Base64 文字列を照合。
+   - HTTP リクエストヘッダー（またはクエリパラメータ）から `X-Line-Signature` を抽出。
+   - **署名が付与されている場合**、`LINE_CHANNEL_SECRET` を鍵としてリクエストボディの HMAC-SHA256 ダイジェストを計算し、Base64 文字列を定数時間比較する（GAS Web App の `doPost(e)` が標準で HTTP ヘッダーを渡さない制約への対応）。
    - 署名不一致時は `{ ok: false, error: 'invalid_signature' }` を返却し、後続処理を拒絶。
 2. **排他制御（LockService）**:
    - スヌーズ設定（`SNOOZE`, `snooze_custom`）およびリセット（`CLEAR`）時は、`LockService.getScriptLock()` により最大 `2000ms`（`LINE_LOCK_TIMEOUT_MS`）の排他ロックを獲得して状態の競合を防止。
@@ -121,7 +121,7 @@ sequenceDiagram
   - **湿度**: 警戒多湿時は赤色 `#e74c3c` で `XX % (⚠️ 多湿)`、正常時は `#111111` で `XX % (正常)`（四捨五入整数表示）
   - **気圧**: `XX.X hPa (傾向)`。3時間前気圧との差分 $\Delta P$ により `↘ -2.1/3h` ($\le -1.0$), `↗ +1.5/3h` ($\ge +1.0$), `安定` ($|\Delta P| \le 0.2$), `→ +0.4/3h` (その他)
   - **快適度 (不快指数 DI)**: `XX.X（状態ラベル）`。80以上: 暑くてたまらない (`#e74c3c`), 75以上: やや暑い (`#e67e22`), 60未満: 肌寒い (`#3498db`), その他: 快適 (`#27ae60`)
-  - **【最重要制約】容積絶対湿度は完全削除されていること**（UI・計算・ペイロードいずれにも含めない）
+  - **【最重要制約】容積絶対湿度は UI・ペイロードに含めない**（`Metrics.gs` に単体ヘルパー `calculateAbsoluteHumidity_` のみ保持）
 - **フッターボタン切替**:
   - 通常監視中: `🔕 翌朝までSNOOZE` (primary, `#f39c12`, text: `SNOOZE`), `📈 TRENDS` (secondary, text: `TRENDS`)
   - SNOOZE中: `🔔 監視を再開（CLEAR）` (primary, `#3498db`, text: `CLEAR`)
@@ -159,8 +159,8 @@ sequenceDiagram
 LINE Messaging API の画像 URL 上限（2,000 文字）を超過すると送信エラーとなるため、以下の多段データ圧縮アルゴリズムを実装しています:
 
 1. **データ抽出**:
-   - 生データシート（`RawData`、フォールバック `2026`）の末尾から最大 288 行（5分間隔 $\times$ 24時間）を取得。
-   - `anomaly` フラグ行や欠損行をフィルタリング。
+   - 生データシート（`SHEET_NAME` → `RawData` → `2026` → `DATA` → `activeSheet`）の `A:D` 列末尾から最大 288 行（5分間隔 $\times$ 24時間）を取得。
+   - 日時・気温・湿度の欠損行や非数値・不正日付行をフィルタリング（`anomaly` フラグ列は 5 列目のため対象外）。
 2. **サンプリング間引き (`sampleRecordsForChart_`)**:
    - 288 点のデータを約 **30 点**（約 45 分間隔）へ等間隔サンプリング。
    - 最新の計測点（末尾レコード）は必ずサンプリングに含める。
@@ -194,8 +194,7 @@ LINE Messaging API の画像 URL 上限（2,000 文字）を超過すると送�
 | 2. 受信コマンド | CLEAR コマンド処理と状態リセット | `tests/services.test.js` > `CLEAR コマンド受信時にスヌーズ解除およびモニター状態リセットを行う` |
 | 2. 受信コマンド | TRENDS コマンド処理と画像返信 | `tests/services.test.js` > `TRENDS コマンド受信時にグラフ画像メッセージを返信する` |
 | 2. 受信コマンド | 未定義コマンド受信時のヘルプ返信 | `tests/services.test.js` > `不明なコマンド受信時はヘルプテキストを返信する` |
-| 3. Postback | datetimepicker 正常系パース (JST未来) | `tests/services.test.js` > `LineBot: handleSnoozeCustomPostback_` (正常系 未来の日時) |
-| 3. Postback | datetimepicker 異常系ガード (過去日時) | `tests/services.test.js` > `LineBot: handleSnoozeCustomPostback_` (異常系 過去の日時) |
+| 3. Postback | datetimepicker 正常/異常系パース | `tests/services.test.js` > `LineBot: handleLineWebhook_ での postback (datetimepicker) イベントの正常および異常系処理` |
 | 4.1 NOW カード | 通常時デザイン（緑ヘッダー、2ボタン） | `tests/lineMessageBuilder.test.js` > `通常監視中（Active）: ヘッダーが緑色（#27ae60）で [SNOOZE, TRENDS] の2ボタン構成となる` |
 | 4.1 NOW カード | SNOOZE時デザイン（橙ヘッダー、CLEARボタン） | `tests/lineMessageBuilder.test.js` > `SNOOZE中: ヘッダーが橙色（#e67e22）で停止期限が表示され、ボタンが [CLEAR] の1ボタン構成となる` |
 | 4.1 NOW カード | 気圧傾向表示（ΔP/3h） | `tests/lineMessageBuilder.test.js` > `直近3時間の気圧データが存在する場合の気圧傾向表示` |

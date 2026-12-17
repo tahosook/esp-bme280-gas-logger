@@ -67,7 +67,7 @@ flowchart LR
 
 ## 3. GAS API 単体テスト（Jest 自動テスト）
 
-GAS コードの単体テストおよび各種ロジックテストは、Node.js 20+ と Jest（`tests/*.test.js`）により自動化されています。
+GAS コードの単体テストおよび各種ロジックテストは、Node.js 20+ と Jest（`tests/*.test.js` 8 スイート: `aggregation`, `alert`, `archive`, `deployScripts`, `firmwareResponse`, `lineMessageBuilder`, `runtimeBugFixes`, `services`）により自動化されています。なお、`jest.config.js` により手動トリガー登録・デバッグ専用ファイル（`gas/SetupTriggers.gs`, `gas/DebugTest.gs`）はカバレッジ集計対象から除外されています。
 
 ### 3.1 リクエスト・レスポンス検証
 
@@ -149,7 +149,7 @@ GAS コードの単体テストおよび各種ロジックテストは、Node.js
 | 異常値行 | `anomaly` 行は平均・最小・最大・`sample_count` の算定から除外される |
 | 複数日連続実行 | `Daily` が破綻なく増える（1日1行） |
 | データ件数変動 | 件数が少ない日（欠測）でもエラーにならない |
-| 生データ整合性 | `RawData` は書き換えない（追記専用） |
+| 生データ整合性（日次集計） | 日次集計では `RawData` を書き換えない（パージは月次アーカイブ時のみ実施） |
 | 月次集計 | 前月の `Daily` を `Monthly` へ 1 行追記され、平均・最小・最大と日数（`days_count`）が正しい |
 | 月次アーカイブ | 月次集計成功後に自動連動し、直近2ヶ月以前の生データを `Raw_YYYYMM` へ退避・検証後に安全パージする |
 

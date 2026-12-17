@@ -29,8 +29,8 @@
 stateDiagram-v2
     [*] --> Normal: 初期起動 / リセット
 
-    Normal --> SensorAnomaly: 測定値範囲外 / 急変検知
-    SensorAnomaly --> Normal: 測定値スキップ (次回正常値で再開)
+    Normal --> SensorAnomaly: 急変検知 (detectAnomaly_) または範囲外 (isSensorAnomaly_)
+    SensorAnomaly --> Normal: lastValid更新スキップ / 範囲外は通知ブロック (次回正常値で回復)
 
     Normal --> AlertPending: 閾値超過 1回目 (consecutive=1)
     AlertPending --> Normal: 閾値以下へ低下 (consecutive=0)
@@ -62,19 +62,19 @@ stateDiagram-v2
     state DailyLimitReached {
         [*] --> LimitSuppressed: 当日通知停止
     }
-    DailyLimitReached --> Normal: 日付変更 (00:00 JST カウントリセット)<br/>または CLEAR コマンド
+    DailyLimitReached --> Normal: 日付変更 (00:00 JST 以降の初回評価でリセット)
 ```
 
 ### 状態定義一覧
 | 状態名 | 概要 | 通知送信 | 次のトリガー |
 | :--- | :--- | :--- | :--- |
 | **Normal** | 正常監視状態。測定値は閾値未満または復帰基準を満たす。 | なし | 閾値超過、またはセンサー異常値 |
-| **SensorAnomaly** | 測定値が範囲外（-10℃未満 / 50℃超、0%未満 / 100%超）または急変。 | なし | 測定値を破棄し直前有効値を維持 |
+| **SensorAnomaly** | 測定値がガード範囲外（-10℃未満 / 50℃超、0%未満 / 100%超）または急変。 | なし（ガード範囲外時） | 急変時は `flag='anomaly'` 記録・`lastValid` 更新スキップ（閾値評価自体は継続）。範囲外時は通知抑止。 |
 | **AlertPending** | 1 回目の閾値超過（平滑化 K=2 待機中）。 | なし | 2 回目超過で発火、または正常域へ低下でリセット |
 | **Alerting** | 警戒発火状態。条件をすべて満たし LINE 通知を送信中。 | **あり (Push)** | 送信後直ちに Cooldown または DailyLimitReached へ移行 |
 | **Cooldown** | 送信後 60 分間の待機状態。チャタリング通知を抑制。 | なし | 60分経過（再発火判定）またはヒステリシス復帰 |
 | **Snoozed** | ユーザーによる停止指示中（翌朝 08:00 JST またはカスタム指定日時）。 | なし | スヌーズ期限満了または CLEAR コマンド |
-| **DailyLimitReached** | 1 日の最大送信回数（5回）に到達。当日の通知を全停止。 | なし | 日付変更（00:00 JST）または CLEAR コマンド |
+| **DailyLimitReached** | 1 日の最大送信回数（5回）に到達。当日の通知を全停止。 | なし | 日付変更（00:00 JST 以降の初回評価で自動リセット。※`CLEAR` では解除されない） |
 
 ---
 
@@ -180,8 +180,8 @@ flowchart TD
 | プロパティ名 (`Key`) | 型 | 初期値 / デフォルト | 更新契機 | ライフサイクル / 備考 |
 | :--- | :--- | :--- | :--- | :--- |
 | `ALERT_SNOOZE_UNTIL`<br/>(旧: `MONITOR_SKIP_UNTIL`) | String (epoch ms) | なし (`null`) | LINE で `SNOOZE` コマンド受信時、または日時ピッカー操作時 | 期限到来で自然失効。`CLEAR` コマンドでキー削除。 |
-| `ALERT_LAST_SENT_TIME` | String (epoch ms) | なし (`null`) | アラート Push 送信成功時 (`recordAlertNotification_`) | クールダウン（60分）経過計算に利用。永続保持。 |
-| `ALERT_COUNT_TODAY` | String (JSON) | なし (`null`) | アラート Push 送信成功時 (`recordAlertNotification_`) | `{"date":"YYYY-MM-DD","count":N}` 形式。日付不一致時は自動リセット。 |
+| `ALERT_LAST_SENT_TIME` | String (epoch ms) | なし (`null`) | アラート発火判定成立時 (`recordAlertNotification_`) | クールダウン（60分）経過計算に利用。永続保持。 |
+| `ALERT_COUNT_TODAY` | String (JSON) | なし (`null`) | アラート発火判定成立時 (`recordAlertNotification_`) | `{"date":"YYYY-MM-DD","count":N}` 形式。日付不一致時は自動リセット。 |
 | `MONITOR_STATE_temp` | String (JSON) | `{"consecutive":0,"alert":false}` | 各測定値受信時 (`saveMonitorStates_`) | `{"consecutive":N,"alert":boolean}`。`CLEAR` コマンドで初期化。 |
 | `MONITOR_STATE_hum` | String (JSON) | `{"consecutive":0,"alert":false}` | 各測定値受信時 (`saveMonitorStates_`) | 湿度監視状態。`CLEAR` コマンドで初期化。 |
 | `MONITOR_STATE_discomfortIndex` | String (JSON) | `{"consecutive":0,"alert":false}` | 各測定値受信時 (`saveMonitorStates_`) | 不快指数監視状態。`CLEAR` コマンドで初期化。 |
@@ -203,15 +203,15 @@ flowchart TD
 | 3. 優先順位 1 | 湿度下限異常（湿度 -0.1%） | `優先順位1: センサー異常値ガード` > `湿度が下限（0%）を下回った場合はスキップする` |
 | 3. 優先順位 2 | SNOOZE 期間中の無条件スキップ | `優先順位2: SNOOZE 優先制御` > `ALERT_SNOOZE_UNTIL 有効期間中は閾値超過時でも無条件にスキップする` |
 | 3. 優先順位 2 | SNOOZE 期限切れ後のアラート許可 | `優先順位2: SNOOZE 優先制御` > `SNOOZE 期限が過去の場合はスヌーズ判定をパスする` |
-| 3. 優先順位 3 | 60分未満のクールダウン抑止 | `優先順位3: 1時間クールダウン` > `前回送信から60分未満の場合はスキップする` |
-| 3. 優先順位 3 | 60分経過後のアラート許可 | `優先順位3: 1時間クールダウン` > `前回送信から60分以上の場合はアラートを許可する` |
-| 3. 優先順位 4 | 当日送信上限 5 回到達時の抑止 | `優先順位4: 1日最大送信上限` > `当日送信回数が上限（5回）に達した場合はスキップする` |
-| 3. 優先順位 4 | 翌日日付変更時のカウントリセット | `優先順位4: 1日最大送信上限` > `日付が変更された場合は前日のカウントが5回でもリセットされ送信可能となる` |
+| 3. 優先順位 4 (テスト内 `優先順位3`) | 60分未満のクールダウン抑止 | `優先順位3: 1時間クールダウン` > `前回送信から60分未満の場合はスキップする` |
+| 3. 優先順位 4 (テスト内 `優先順位3`) | 60分経過後のアラート許可 | `優先順位3: 1時間クールダウン` > `前回送信から60分以上の場合はアラートを許可する` |
+| 3. 優先順位 5 (テスト内 `優先順位4`) | 当日送信上限 5 回到達時の抑止 | `優先順位4: 1日最大送信上限` > `当日送信回数が上限（5回）に達した場合はスキップする` |
+| 3. 優先順位 5 (テスト内 `優先順位4`) | 翌日日付変更時のカウントリセット | `優先順位4: 1日最大送信上限` > `日付が変更された場合は前日のカウントが5回でもリセットされ送信可能となる` |
 | 2. 状態遷移 | 平滑化（K=2）によるチャタリング抑止 | `Monitor State Transitions & Hysteresis` > `平滑化（K=2）: 1回目の閾値超過ではアラートにならず、2回連続で超過するとアラート発火する` |
 | 2. 状態遷移 | ヒステリシス復帰（28.0℃以下） | `Monitor State Transitions & Hysteresis` > `ヒステリシス判定: 29.0℃発火後、28.0℃以下になるまで通常状態に復帰しない` |
-| 3. 閾値テーブル | 湿度・不快指数の発火と復帰 | `Monitor State Transitions & Hysteresis` > `湿度（HUM）および不快指数（DI）のアラート発報とヒステリシス復帰` |
+| 3. 閾値テーブル | 不快指数の発火・復帰と湿度単体無効化 | `Monitor State Transitions & Hysteresis` > `不快指数（DI）のアラート発報とヒステリシス復帰` / `旧設定からの移行: 湿度単独アラート状態(hum.alert=true)が残存していても、新設定(100%)では安全にクリアされること` |
 | 1. 多層防御 | 急変検出（ΔTemp, ΔHum, ΔPress） | `Monitor State Transitions & Hysteresis` > `異常値検出（detectAnomaly_）: 気温・湿度・気圧の急変判定` |
-| 2. 状態遷移 | 死活監視（3日間タイムアウト・抑止） | `Watchdog (死活監視)` > `3日以内のデータ受信時はタイムアウトせず通知しない` / `3日間未受信で初回の通知を発行` / `未受信継続中は再通知を抑制` |
+| 2. 状態遷移 | 死活監視（3日間タイムアウト・抑止） | `Watchdog (死活監視)` > `3日以内のデータ受信時はタイムアウトせず通知しない` / `3日間（4320分）未受信で初回の通知を発行し、WATCHDOG_NOTIFIED を設定する` / `未受信継続中は再通知を抑制する（1回のみ通知）` |
 | 5. 永続化 | 新規受信時の Watchdog/State リセット | `Watchdog (死活監視)` > `新規測定値の受信時に WATCHDOG_NOTIFIED およびモニター状態がリセットされる` |
 | 5. 永続化 | 不正 JSON / null 引数の防御 | `Watchdog (死活監視)` > `Monitor: buildMonitorNotification_ および loadLastValidMeasurement_ の不正値ハンドリング` / `Metrics: evaluateAlertDecision_ の null 引数ハンドリング` |
 
