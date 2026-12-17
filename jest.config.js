@@ -8,6 +8,7 @@ module.exports = {
     '!gas/SetupTriggers.gs',
     '!gas/DebugTest.gs'
   ],
+  coverageReporters: ['text', 'text-summary', 'lcovonly'],
   coverageThreshold: {
     global: {
       branches: 80,

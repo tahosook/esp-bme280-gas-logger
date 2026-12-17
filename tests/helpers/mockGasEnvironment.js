@@ -393,7 +393,14 @@ function fixedDate(isoString) {
   return CustomDate;
 }
 
+function setupGasGlobals(options = {}) {
+  const env = createGasMockEnvironment(options);
+  Object.assign(global, env.globals);
+  return env;
+}
+
 module.exports = {
   createGasMockEnvironment,
+  setupGasGlobals,
   fixedDate
 };
