@@ -682,6 +682,13 @@ describe('scripts/deploy-status.js', () => {
       });
       expect(getGasDiffSinceCommit('badhash123', mockExec)).toBeNull();
     });
+
+    test('不正な形式（シェルインジェクション等）のコミットハッシュはコマンド実行せず null を返す', () => {
+      const mockExec = jest.fn();
+      expect(getGasDiffSinceCommit('35f727e; rm -rf /', mockExec)).toBeNull();
+      expect(getGasDiffSinceCommit('', mockExec)).toBeNull();
+      expect(mockExec).not.toHaveBeenCalled();
+    });
   });
 
   describe('checkStatus 境界条件テスト', () => {

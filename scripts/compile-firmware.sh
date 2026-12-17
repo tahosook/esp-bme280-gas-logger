@@ -20,6 +20,7 @@ if [ ! -f "$sketch_dir/secrets.h" ]; then
 fi
 
 build_dir=$(mktemp -d /tmp/esp-bme280-build.XXXXXX)
+trap 'rm -rf "$build_dir"' EXIT
 "$cli" compile \
     --fqbn esp8266:esp8266:generic \
     --build-path "$build_dir" \
