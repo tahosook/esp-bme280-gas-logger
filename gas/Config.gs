@@ -1,4 +1,5 @@
 const TIMESTAMP_NUMBER_FORMAT = 'yyyy-MM-dd HH:mm:ss';
+const TIMESTAMP_DISPLAY_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
 const SCRIPT_PROPERTY_KEYS = {
   spreadsheetId: 'SPREADSHEET_ID',
@@ -34,7 +35,10 @@ const DEFAULT_CONFIG = {
   SKIP_UNTIL_HOUR: 8,
   INGEST_LOCK_TIMEOUT_MS: 15000,
   LINE_LOCK_TIMEOUT_MS: 2000,
-  ARCHIVE_RETENTION_MONTHS: 2
+  ARCHIVE_RETENTION_MONTHS: 2,
+  ANOMALY_TEMP: 5.0,
+  ANOMALY_HUM: 30.0,
+  ANOMALY_PRESS: 20.0
 };
 
 function getMergedConfig_() {
@@ -160,6 +164,41 @@ function getRawDataSheet_(spreadsheet, properties) {
   return null;
 }
 
+function openConfiguredSpreadsheet_(properties, logContext) {
+  const key = SCRIPT_PROPERTY_KEYS.spreadsheetId;
+  const spreadsheetId = properties && typeof properties.getProperty === 'function'
+    ? properties.getProperty(key)
+    : (properties && properties[key]);
+
+  if (!spreadsheetId) {
+    const ctx = logContext || {};
+    const error = new Error(ctx.missingConfigMessage || 'missing spreadsheet configuration');
+    if (ctx.logOperation && typeof logError_ === 'function') {
+      logError_(ctx.logOperation, ctx.missingConfigTarget || 'Config', ctx.missingConfigCode || 'missing_spreadsheet_id', error);
+    }
+    throw error;
+  }
+
+  return SpreadsheetApp.openById(spreadsheetId);
+}
+
+function getRequiredRawDataSheet_(properties, logContext) {
+  const spreadsheet = openConfiguredSpreadsheet_(properties, logContext);
+  const resolveRawSheet = (typeof global !== 'undefined' && typeof global.getRawDataSheet_ === 'function')
+    ? global.getRawDataSheet_
+    : getRawDataSheet_;
+  const sheet = resolveRawSheet(spreadsheet, properties);
+  if (!sheet) {
+    const ctx = logContext || {};
+    const error = new Error(ctx.missingSheetMessage || 'Raw data sheet not found');
+    if (ctx.logOperation && typeof logError_ === 'function') {
+      logError_(ctx.logOperation, ctx.missingSheetTarget || 'RawData', ctx.missingSheetCode || 'data_sheet_not_found', error);
+    }
+    throw error;
+  }
+  return { spreadsheet, sheet };
+}
+
 function getMergedConfigForTest_() {
   return getMergedConfig_();
 }
@@ -167,6 +206,7 @@ function getMergedConfigForTest_() {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     TIMESTAMP_NUMBER_FORMAT,
+    TIMESTAMP_DISPLAY_REGEX,
     SCRIPT_PROPERTY_KEYS,
     DEFAULT_CONFIG,
     getMergedConfig_,
@@ -175,6 +215,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseHorizontalSheetConfig_,
     getSpreadsheetConfig_,
     getRawDataSheet_,
+    openConfiguredSpreadsheet_,
+    getRequiredRawDataSheet_,
     getMergedConfigForTest_
   };
 }

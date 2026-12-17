@@ -8,7 +8,7 @@
  * 登録されるトリガー:
  *   - aggregateDaily  : 毎日 02:00（Asia/Tokyo）
  *   - aggregateMonthly: 毎月 1 日 01:00（Asia/Tokyo）
- *   - checkWatchdog   : 毎時 0 分
+ *   - checkWatchdog   : 毎時
  */
 
 /**
@@ -63,7 +63,7 @@ function setupDailyAggregationTrigger() {
 }
 
 /**
- * checkWatchdog を毎時 0 分に実行するトリガーを登録する。
+ * checkWatchdog を毎時実行するトリガーを登録する。
  * 同名トリガーが既に存在する場合はスキップする（重複防止）。
  */
 function setupWatchdogTrigger() {

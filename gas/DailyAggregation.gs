@@ -3,7 +3,6 @@ const DAILY_AGGREGATION_PROPERTIES = {
 };
 
 const DAILY_SHEET_NAME = 'Daily';
-const DATA_SHEET_NAME = 'RawData';
 const DAILY_LOCK_TIMEOUT_MS = 15000;
 
 function aggregateDaily() {
@@ -11,25 +10,11 @@ function aggregateDaily() {
 }
 
 function getDailyAggregationSheets_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
-  if (!spreadsheetId) {
-    const error = new Error('missing spreadsheet configuration');
-    if (typeof logError_ === 'function') {
-      logError_('daily_aggregation', 'Config', 'missing_spreadsheet_id', error);
-    }
-    throw error;
-  }
-  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-
-  const dataSheet = getRawDataSheet_(spreadsheet, properties);
-  if (!dataSheet) {
-    const error = new Error('Raw data sheet not found');
-    if (typeof logError_ === 'function') {
-      logError_('daily_aggregation', 'RawData', 'data_sheet_not_found', error);
-    }
-    throw error;
-  }
+  const { spreadsheet, sheet: dataSheet } = getRequiredRawDataSheet_(properties, {
+    logOperation: 'daily_aggregation',
+    missingConfigMessage: 'missing spreadsheet configuration',
+    missingSheetMessage: 'Raw data sheet not found'
+  });
 
   const dailySheet = spreadsheet.getSheetByName(DAILY_SHEET_NAME);
   if (!dailySheet) {
@@ -332,7 +317,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     DAILY_AGGREGATION_PROPERTIES,
     DAILY_SHEET_NAME,
-    DATA_SHEET_NAME,
     DAILY_LOCK_TIMEOUT_MS,
     aggregateDaily,
     getDailyAggregationSheets_,
