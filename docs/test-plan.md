@@ -67,7 +67,7 @@ flowchart LR
 
 ## 3. GAS API 単体テスト（Jest 自動テスト）
 
-GAS コードの単体テストおよび各種ロジックテストは、Node.js 20+ と Jest（`tests/*.test.js` 8 スイート: `aggregation`, `alert`, `archive`, `deployScripts`, `firmwareResponse`, `lineMessageBuilder`, `runtimeBugFixes`, `services`）により自動化されています。なお、`jest.config.js` により手動トリガー登録・デバッグ専用ファイル（`gas/SetupTriggers.gs`, `gas/DebugTest.gs`）はカバレッジ集計対象から除外されています。
+GAS コードの単体テストおよび各種ロジックテストは、Node.js 26+ と Jest（`tests/*.test.js` 8 スイート: `aggregation`, `alert`, `archive`, `deployScripts`, `firmwareResponse`, `lineMessageBuilder`, `runtimeBugFixes`, `services`）により自動化されています。なお、`jest.config.js` により手動トリガー登録・デバッグ専用ファイル（`gas/SetupTriggers.gs`, `gas/DebugTest.gs`）はカバレッジ集計対象から除外されています。
 
 ### 3.1 リクエスト・レスポンス検証
 

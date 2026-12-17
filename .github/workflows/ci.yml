@@ -15,7 +15,7 @@ jobs:
     name: Whitespace check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: git diff --check
@@ -27,7 +27,7 @@ jobs:
     name: Secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: No secret files tracked
@@ -60,10 +60,10 @@ jobs:
     name: GAS Jest unit tests & coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
@@ -74,7 +74,7 @@ jobs:
     name: Required libraries documented
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check README lists required libraries
         run: |
           readme=firmware/esp8266_bme280_gas_logger/README.md
