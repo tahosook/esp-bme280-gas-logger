@@ -108,7 +108,8 @@ flowchart TD
 ## 3. Monthly Aggregation Pipeline (`Monthly` シート)
 
 ### トリガー契機と排他制御
-- **トリガー**: 時間主導型トリガー、毎月 1 日 **01:00 JST**（`SetupTriggers.gs`: `onMonthDay(1).atHour(1).nearMinute(0)`）に `aggregateMonthly()` を実行（※当月 1 日は Daily 02:00 より先に走るため、その時点の `Daily` シート内の確定月のみを集計し、未集計日が残る場合は次回以降に繰り越される。冪等性により重複しない）。
+- **トリガー**: 時間主導型トリガー、毎月 1 日 **01:00 JST**（`SetupTriggers.gs`: `onMonthDay(1).atHour(1).nearMinute(0)`）に `aggregateMonthly()` を実行。
+  - ※ 現行スケジュールの制約（既知の挙動）: 毎月 1 日は `aggregateDaily()`（毎日 02:00 JST）より先に実行されるため、前月最終日分の `Daily` 行がまだ存在しない状態で前月の `Monthly` 行が確定・追記されます。同日 02:00 JST に追加された前月最終日分の `Daily` 行は、次回実行時に `getExistingMonthlyDates_` / `appendMonthlyDataRows_` により既存年月としてスキップされ既存行は更新されないため、前月最終日分は `Monthly` 集計から欠落します（二重追記はされません）。
 - **排他制御**: `LockService.getScriptLock()` を使用し、最大 15 秒間（`MONTHLY_LOCK_TIMEOUT_MS = 15000`）排他ロックを取得。
 - **後続処理の連動**: 月次集計が完了した直後に、自動的に `runDataArchive_()`（データ退避パイプライン）を呼び出す。アーカイブ処理でエラーが発生した場合でも、エラーログ（`archive_failed`）を記録した上で月次集計自体の結果を正常返却する。
 
