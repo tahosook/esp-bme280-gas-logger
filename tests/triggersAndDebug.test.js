@@ -17,6 +17,15 @@ describe('SetupTriggers & DebugTest Handlers', () => {
     setupAllTriggers();
     expect(env.triggers.length).toBe(3);
 
+    const dailyTrigger = env.triggers.find(t => t.handlerFunction === 'aggregateDaily');
+    const monthlyTrigger = env.triggers.find(t => t.handlerFunction === 'aggregateMonthly');
+    const watchdogTrigger = env.triggers.find(t => t.handlerFunction === 'checkWatchdog');
+
+    expect(dailyTrigger).toMatchObject({ everyDays: 1, hour: 2, minute: 0, timezone: 'Asia/Tokyo' });
+    expect(monthlyTrigger).toMatchObject({ monthDay: 1, hour: 3, minute: 0, timezone: 'Asia/Tokyo' });
+    expect(monthlyTrigger.hour).toBeGreaterThan(dailyTrigger.hour);
+    expect(watchdogTrigger).toMatchObject({ everyHours: 1 });
+
     setupAllTriggers();
     expect(env.triggers.length).toBe(3);
   });
