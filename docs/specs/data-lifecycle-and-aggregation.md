@@ -216,7 +216,7 @@ flowchart TD
 ## 5. Sheet Name Resolution & Backward Compatibility
 
 ### 生データシート名の解決優先順位（`getRawDataSheet_`）
-本リポジトリでは生データシートの正本名を `RawData` と規定していますが、過去の運用バージョンやカスタム設定との互換性を保つため、[`gas/Config.gs`](file:///Users/tahosook/Documents/codex/esp-bme280-gas-logger/gas/Config.gs#L141-L159) の `getRawDataSheet_` において以下の優先度で探索・解決します:
+本リポジトリでは生データシートの正本名を `RawData` と規定していますが、過去の運用バージョンやカスタム設定との互換性を保つため、[`gas/Config.gs`](../../gas/Config.gs#L143-L161) の `getRawDataSheet_` において以下の優先度で探索・解決します:
 
 ```mermaid
 flowchart TD
@@ -248,7 +248,7 @@ flowchart TD
 
 本仕様書の各要件・アルゴリズム・境界値ガードは、以下の単体テストスイートによって 100% 検証されています。
 
-### 日次集計テストトレーサビリティ ([`tests/aggregation.test.js`](file:///Users/tahosook/Documents/codex/esp-bme280-gas-logger/tests/aggregation.test.js))
+### 日次集計テストトレーサビリティ ([`tests/aggregation.test.js`](../../tests/aggregation.test.js))
 
 | 仕様項目・要件 | 対象コード / 述語 | テストケース名 |
 | :--- | :--- | :--- |
@@ -260,7 +260,7 @@ flowchart TD
 | シート追記エラー時ロールバック & ロック解放 | `runDailyAggregation_` | `シート追記エラー発生時に DAILY_LAST_ROW は更新されず、ロックは解放される` |
 | 未処理行なし時の早期リターン | `runDailyAggregation_` | `未処理の新規行が存在しない場合は安全に早期リターンする` |
 
-### 月次集計テストトレーサビリティ ([`tests/aggregation.test.js`](file:///Users/tahosook/Documents/codex/esp-bme280-gas-logger/tests/aggregation.test.js))
+### 月次集計テストトレーサビリティ ([`tests/aggregation.test.js`](../../tests/aggregation.test.js))
 
 | 仕様項目・要件 | 対象コード / 述語 | テストケース名 |
 | :--- | :--- | :--- |
@@ -273,7 +273,7 @@ flowchart TD
 | JST 日時フォーマット・フォールバック | `formatDateTokyo_`, `formatYearMonthTokyo_` | `formatDateTokyo_ の各フォーマットおよび不正値処理` / `Utilities 未定義フォールバック分岐` |
 | 負数ポインタ・空配列の安全処理 | `calcAvg_`, `buildMonthlyRowData_` | `calcAvg_ の空配列処理` / `MONTHLY_LAST_ROW が負数または未処理行なしの場合の安全な終了` |
 
-### データ退避・パージテストトレーサビリティ ([`tests/archive.test.js`](file:///Users/tahosook/Documents/codex/esp-bme280-gas-logger/tests/archive.test.js))
+### データ退避・パージテストトレーサビリティ ([`tests/archive.test.js`](../../tests/archive.test.js))
 
 | 仕様項目・要件 | 対象コード / 述語 | テストケース名 |
 | :--- | :--- | :--- |

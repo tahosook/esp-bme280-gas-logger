@@ -29,7 +29,6 @@
 | [line-bot-ui.md](line-bot-ui.md) | LINE Bot UI/UX コンセプト概要およびリッチメニュー推奨配置 | LINE Bot |
 | [deployment.md](deployment.md) | セットアップ・GASデプロイ・URL固定・実機書き込み手順・Script Properties 一覧 | 運用 |
 | [test-plan.md](test-plan.md) | テスト計画・CIゲート基準（API・ファームウェア・実機・運用/通知） | 検証 |
-| [test-results/](test-results/) | 直近の検証記録（秘密情報なし） | 記録 |
 
 ---
 
@@ -43,7 +42,7 @@
 | [archive/implementation-roadmap.md](archive/implementation-roadmap.md) | 実装ロードマップ（全 Phase 進捗・方針）※アーカイブ済み |
 | [archive/implementation-tasks.md](archive/implementation-tasks.md) | 実装タスク一覧（決定 / 実装 / 検証）※アーカイブ済み |
 | [archive/release-plan.md](archive/release-plan.md) | 旧リリース計画（v1.1.0〜v1.5.0移行期） |
-| [archive/test-results/](archive/test-results/) | 初期（Phase 0〜6等）の検証記録 |
+| [archive/test-results/](archive/test-results/) | 過去の検証記録（Phase 0〜18） |
 
 ---
 

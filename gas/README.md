@@ -27,7 +27,7 @@ GASエディタの **プロジェクトの設定 → スクリプト プロパ�
 
 ## デプロイ
 
-本番デプロイのチェックリストとロールバック手順は、[GAS本番デプロイ手順](../docs/deployment.md#gasデプロイ)を使用してください。
+本番デプロイのチェックリストと注意事項は、[GAS本番デプロイ手順](../docs/deployment.md#3-gas-デプロイ)を使用してください。
 
 1. GASプロジェクトへ`Router.gs`、`Ingest.gs`、`Config.gs`、`ErrorLog.gs`、`Monitor.gs`、`DailyAggregation.gs`、`MonthlyAggregation.gs`、`DataArchive.gs`、`LineBot.gs`、`Metrics.gs`、`SetupTriggers.gs`、`DebugTest.gs`と`appsscript.json`を配置する。`appsscript.json`には`USER_DEPLOYING`と`ANYONE_ANONYMOUS`のWebアプリ設定を含める。`doGet`・`doPost`・`jsonResponse_`は`Router.gs`に実装されている（`Code.gs`は削除済み）。
 2. Script Propertiesを設定する。

@@ -22,7 +22,7 @@ BME280
 ESP8266 / ESPr Developer
   ↓ Wi-Fi / HTTPS POST（5分間隔、最大3回再送）
 GAS Webアプリ（Router → Ingest）
-  ↓ appendRow（重複排除あり、排他制御: 15秒）
+  ↓ setValues（重複排除あり、排他制御: 15秒）
 Tier 1: RawData シート（生ログ、追記専用）
 
 LINEプラットフォーム
@@ -34,13 +34,13 @@ GAS Webアプリ（Router → LineBot）
 時間主導トリガー（毎日 00:00〜01:00 JST）
   ↓
 GAS（DailyAggregation）
-  ↓ appendRow（排他制御: 15秒）
+  ↓ setValues（排他制御: 15秒）
 Tier 2: Daily シート（1日1行要約）
 
 時間主導トリガー（毎月 1日 00:00〜01:00 JST）
   ↓
 GAS（MonthlyAggregation）
-  ↓ appendRow（排他制御: 15秒）
+  ↓ setValues（排他制御: 15秒）
 Tier 3: Monthly シート（1月1行要約）
   ↓ 集計成功後に連動
 GAS（DataArchive）
@@ -95,7 +95,7 @@ LINE Push通知（1回通知・復帰でリセット）
 
 - 監視ロジックは `Ingest.gs` が1行追記した直後に `Monitor.gs` を呼び出す（データ受信時＝5分ごとの評価）。
 - `Monitor.gs` は通知チャネルに依存しない通知要求（例: `sendAlert(text)`）だけを生成し、**実際の送信は `LineBot.gs` に委譲する**。
-- 状態遷移: 正常 ⇄ 超過。超過への遷移時のみ1回Push通知し、復帰後に再超過で再通知する。ヒステリシスでフラッピングを防ぐ。
+- 状態遷移: 正常 ⇄ 超過。超過継続中は1時間クールダウン・1日上限（既定5通）の範囲内で通知し、正常域への復帰時はヒステリシス幅でフラッピングを防ぐ。
 - 気温・湿度・簡易暑さ指数の各条件は独立に評価し、いずれか1つでも超過で通知対象とする（OR条件）。
 - 簡易暑さ指数（不快指数DI）: `DI = 0.81×気温 + 0.01×湿度×(0.99×気温 − 14.3) + 46.3`。通知文面・列名では「公式WBGTとは異なる自宅用の目安」と表記する。
 - 監視閾値（決定済み）: 気温 **29.0℃** / 簡易暑さ指数（DI）**79.0** 超過（湿度は無効化・上限100.0%設定）。
@@ -119,7 +119,7 @@ LINE Push通知（1回通知・復帰でリセット）
 2. BME280を初期化して測定値を取得する
 3. Wi-Fiへ接続する（30秒タイムアウト内）
 4. Wi-Fiが接続できない場合はGAS送信をスキップし、deep sleepへ進む
-5. GASへHTTPS POSTする（30秒タイムアウト、最大3回再試行）
+5. GASへHTTPS POSTする（15秒タイムアウト、最大3回再試行）
 6. HTTPステータスとレスポンスをシリアル出力する
 7. 成否にかかわらず、許容された処理後に約5分間deep sleepする
 8. 次の起動で測定を繰り返す
@@ -132,6 +132,7 @@ LINE Push通知（1回通知・復帰でリセット）
 
 | タグ | 意味 |
 | --- | --- |
+| `[bme280]` | BME280初期化・I2CチップID・読取診断 |
 | `[sensor]` | BME280測定値 |
 | `[wifi]` | Wi-Fi接続状況 |
 | `[gas]` | GAS通信状況 |
@@ -142,7 +143,7 @@ LINE Push通知（1回通知・復帰でリセット）
 ## セキュリティと運用上の前提
 
 - センサー受信と LINE Webhook は同じ `doPost` 入口に非同期で到達し得るため、**Spreadsheetへの書き込み/読み取りを伴うクリティカルセクション** で `LockService` を用いる。
-- ロック対象: Ingest の「最終行取得→重複判定→appendRow」、DailyAggregation / MonthlyAggregation の集計処理、LineBot の状態変更。
+- ロック対象: Ingest の「最終行取得→重複判定→書込」、DailyAggregation / MonthlyAggregation の集計処理、LineBot の状態変更。
 - ロックは最小時間で取得し、タイムアウトは用途で切り替える。センサー受信・集計処理は **15秒（15000ms）**、LINE Webhook（状態変更）は **2秒（2000ms）** とする。取得失敗時は `internal_error` で制御する。
 - LINE Webhook は `X-Line-Signature` ヘッダー（チャネルシークレットによるHMAC-SHA256署名）を検証してから処理する。
 - ログにはHTTPメソッドとURLのホスト部分程度のみ出力し、ヘッダー・トークン・ペイロード・LINE秘密情報は出力しない（`ErrorLog.gs`）。

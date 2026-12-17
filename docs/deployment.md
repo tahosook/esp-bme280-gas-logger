@@ -16,7 +16,7 @@
 - macOS（Apple Siliconを含む）
 - Arduino IDE
 - ESP8266ボードパッケージ
-- BME280用ライブラリ（手動I2C読み取り）
+- Wireライブラリ（標準I2C、BME280は `BME280_I2C.ino` で手動I2C読み取り）
 - ArduinoJson（GAS送信用）
 
 ESP8266の書き込みポートは接続状況で変わるため、固定値として文書やコードに保存しません。シリアルモニターは 115200 baud を使用します。
@@ -89,9 +89,9 @@ Script Properties はスクリプト単位で共有される設定値で、コ�
 | `ALERT_COUNT_TODAY` | 自動 | JSON文字列 | 当日のアラート送信件数（`{"date":"YYYY-MM-DD","count":N}`） |
 | `DAILY_LAST_ROW` | 自動 | 数値 | 日次集計の前回処理済み行番号（1始まり） |
 | `MONTHLY_LAST_ROW` | 自動 | 数値 | 月次集計の前回処理済み行番号（1始まり） |
-| `MONITOR_STATE_*` | 自動 | 文字列 | 監視状態キャッシュ（temp, hum, discomfortIndex ごと） |
-| `MONITOR_LAST_VALID_*` | 自動 | 数値 | 直近の有効測定値キャッシュ（急変判定比較元） |
-| `WATCHDOG_NOTIFIED` | 自動 | `true`/`false` | ウォッチドッグ通知済みフラグ |
+| `MONITOR_STATE_*` | 自動 | JSON文字列 | 監視状態キャッシュ（temp, hum, discomfortIndex ごと） |
+| `MONITOR_LAST_VALID_payload` | 自動 | JSON文字列 | 直近の有効測定値キャッシュ（急変判定比較元） |
+| `WATCHDOG_NOTIFIED` | 自動 | `'true'` (解除時削除) | ウォッチドッグ通知済みフラグ |
 | `ERROR_LOG_ENTRIES` | 自動 | JSON配列 | エラーログ履歴（直近最大100件の診断情報） |
 
 ※ 監視閾値や各種パラメータのチューニング値は、Config シート（後述）または `gas/Config.gs` のデフォルト値で管理されます。
@@ -167,7 +167,7 @@ curl -L -sS -i -X POST "$GAS_URL" \
 3. シリアルポートを接続状態から確認する
 4. コンパイルする
 5. 内容を確認したうえで書き込む
-6. 115200 baud でシリアルログ（`[sensor]`, `[wifi]`, `[gas]`, `[sleep]`）を確認する
+6. 115200 baud でシリアルログ（`[bme280]`, `[sensor]`, `[wifi]`, `[gas]`, `[sleep]`）を確認する
 
 ---
 
@@ -228,5 +228,7 @@ GAS の時間主導型トリガーは、`SetupTriggers.gs` のワンクリック
    - 実際のデータ削除を行わずに、アーカイブ対象となる年月と行数をシミュレート算出。
 8. **データライフサイクル稼働状態の一括診断 (`debugTest_showDataLifecycleStatus`)**:
    - 生データ・日次・月次シートの行数、最古・最新日時、ポインタ値（`DAILY_LAST_ROW`, `MONTHLY_LAST_ROW`）、保持期間設定、および次回アーカイブ対象閾値を一括診断ログ出力。
-9. **生データアーカイブの手動実行 (`archiveOldData`)**:
+9. **生データシートの日時書式・内部型診断 (`debugTest_inspectRawDataTimestampFormats`)**:
+   - 本番データを変更せず（読み取り専用で）`RawData` A 列の表示文字列（`YYYY-MM-DD HH:MM:SS`）および内部型（有効な `Date`）を全行検査し、不整合行をログ出力。
+10. **生データアーカイブの手動実行 (`archiveOldData`)**:
    - `gas/DataArchive.gs` の公開エントリポイント。月次集計トリガーを待たずに、保持期間を超過した確定生データの退避・パージ・ポインタ調整を即時実行。
