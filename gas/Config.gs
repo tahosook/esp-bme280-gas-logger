@@ -1,3 +1,5 @@
+const TIMESTAMP_NUMBER_FORMAT = 'yyyy-MM-dd HH:mm:ss';
+
 const SCRIPT_PROPERTY_KEYS = {
   spreadsheetId: 'SPREADSHEET_ID',
   apiToken: 'API_TOKEN',
@@ -164,6 +166,7 @@ function getMergedConfigForTest_() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    TIMESTAMP_NUMBER_FORMAT,
     SCRIPT_PROPERTY_KEYS,
     DEFAULT_CONFIG,
     getMergedConfig_,

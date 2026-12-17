@@ -509,6 +509,83 @@ function debugTest_showDataLifecycleStatus() {
   }
 }
 
+function classifyTimestampCellMismatch_(rawVal, displayVal) {
+  if (Object.prototype.toString.call(rawVal) !== '[object Date]') {
+    return 'invalid_type';
+  }
+  if (isNaN(rawVal.getTime())) {
+    return 'invalid_date';
+  }
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+    return 'format_mismatch';
+  }
+  return null;
+}
+
+function collectTimestampFormatMismatches_(sheet) {
+  const numRows = sheet.getLastRow() - 1;
+  const colRange = sheet.getRange(2, 1, numRows, 1);
+  const values = colRange.getValues();
+  const displayValues = typeof colRange.getDisplayValues === 'function' ? colRange.getDisplayValues() : [];
+  const numberFormats = typeof colRange.getNumberFormats === 'function' ? colRange.getNumberFormats() : [];
+
+  const mismatches = [];
+
+  for (let i = 0; i < values.length; i += 1) {
+    const rawVal = values[i][0];
+    const displayVal = (displayValues[i] && displayValues[i][0] !== undefined) ? String(displayValues[i][0]) : String(rawVal || '');
+    const reason = classifyTimestampCellMismatch_(rawVal, displayVal);
+    if (!reason) {
+      continue;
+    }
+    const numFmt = (numberFormats[i] && numberFormats[i][0] !== undefined) ? String(numberFormats[i][0]) : '(unknown)';
+    const valueType = Object.prototype.toString.call(rawVal) === '[object Date]' ? 'Date' : typeof rawVal;
+    mismatches.push({ row: i + 2, display: displayVal, type: valueType, numberFormat: numFmt, reason });
+  }
+
+  return { totalRows: numRows, mismatchCount: mismatches.length, mismatches };
+}
+
+/**
+ * 生データシート A 列（日時）の表示形式・内部型を検査する読み取り専用の診断関数。
+ * データや書式の変更は一切行わず、YYYY-MM-DD HH:MM:SS 以外の形式になっている行をログ出力します。
+ * GAS エディタで本関数を選択して「実行」をクリックしてください。
+ * @return {Object|null}
+ */
+function debugTest_inspectRawDataTimestampFormats() {
+  Logger.log('=== [DEBUG TEST] inspectRawDataTimestampFormats 開始 ===');
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const sheet = getDebugArchiveSourceSheet_(properties);
+    if (!sheet) {
+      return null;
+    }
+
+    const lastRow = sheet.getLastRow();
+    Logger.log(`対象シート名: ${sheet.getName()} (総行数: ${lastRow})`);
+    if (lastRow < 2) {
+      Logger.log('ℹ️ データ行が存在しません。');
+      return { totalRows: 0, mismatchCount: 0, mismatches: [] };
+    }
+
+    const summary = collectTimestampFormatMismatches_(sheet);
+    Logger.log(`検査行数: ${summary.totalRows} 件 / フォーマット不一致: ${summary.mismatchCount} 件`);
+    const previewCount = Math.min(summary.mismatches.length, 50);
+    for (let i = 0; i < previewCount; i += 1) {
+      const m = summary.mismatches[i];
+      Logger.log(` - 行 ${m.row}: 表示="${m.display}" | 内部型=${m.type} | 理由=${m.reason} | numberFormat="${m.numberFormat}"`);
+    }
+    if (summary.mismatches.length > 50) {
+      Logger.log(` ...他 ${summary.mismatches.length - 50} 件（先頭50件のみ表示）`);
+    }
+
+    return summary;
+  } catch (err) {
+    logDebugTestError_('debugTest_inspectRawDataTimestampFormats', err);
+    return null;
+  }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     getTestTargetSheet_,
@@ -526,6 +603,9 @@ if (typeof module !== 'undefined' && module.exports) {
     debugTest_showErrorLogs,
     debugTest_clearErrorLogs,
     debugTest_simulateSensorPost,
-    debugTest_showDataLifecycleStatus
+    debugTest_showDataLifecycleStatus,
+    classifyTimestampCellMismatch_,
+    collectTimestampFormatMismatches_,
+    debugTest_inspectRawDataTimestampFormats
   };
 }

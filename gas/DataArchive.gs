@@ -7,51 +7,176 @@ function archiveOldData() {
   return runDataArchive_();
 }
 
-function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths) {
-  const sheetsToProcess = sortedYearMonths.map(yearMonth => {
+function applyArchiveTimestampFormat_(targetSheet, startRow, numRows, targetSheetName) {
+  const timestampFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  const tsRange = targetSheet.getRange(startRow, 1, numRows, 1);
+  if (!tsRange || typeof tsRange.setNumberFormat !== 'function') {
+    return;
+  }
+  try {
+    tsRange.setNumberFormat(timestampFormat);
+  } catch (formatError) {
+    if (typeof logError_ === 'function') {
+      logError_('data_archive', targetSheetName, 'timestamp_format_failed', formatError);
+    }
+    throw formatError;
+  }
+}
+
+function verifyArchiveTimestampFormat_(verifyRangeObj, targetSheetName) {
+  const expectedFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
+  if (typeof verifyRangeObj.getNumberFormats === 'function') {
+    const formats = verifyRangeObj.getNumberFormats();
+    for (let i = 0; i < formats.length; i += 1) {
+      if (formats[i][0] !== expectedFormat) {
+        const error = new Error(`Timestamp numberFormat verification failed for ${targetSheetName} at offset ${i}: ${formats[i][0]}`);
+        if (typeof logError_ === 'function') {
+          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
+        }
+        throw error;
+      }
+    }
+  }
+  if (typeof verifyRangeObj.getDisplayValues === 'function') {
+    const displays = verifyRangeObj.getDisplayValues();
+    for (let i = 0; i < displays.length; i += 1) {
+      const displayVal = String(displays[i][0] || '');
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+        const error = new Error(`Timestamp display verification failed for ${targetSheetName} at offset ${i}: ${displayVal}`);
+        if (typeof logError_ === 'function') {
+          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
+        }
+        throw error;
+      }
+    }
+  }
+}
+
+function buildArchiveRowKey_(row) {
+  const ts = row[0];
+  let tsKey = '';
+  if (Object.prototype.toString.call(ts) === '[object Date]' && !isNaN(ts.getTime())) {
+    tsKey = String(ts.getTime());
+  } else {
+    const parsed = new Date(ts);
+    tsKey = !isNaN(parsed.getTime()) ? String(parsed.getTime()) : String(ts);
+  }
+  return `${tsKey}|${row[1]}|${row[2]}|${row[3]}`;
+}
+
+function filterUnarchivedRows_(targetSheet, rows) {
+  if (!targetSheet || targetSheet.getLastRow() < 2) {
+    return rows;
+  }
+  const existingCount = targetSheet.getLastRow() - 1;
+  const existingValues = targetSheet.getRange(2, 1, existingCount, 4).getValues();
+  const existingKeys = new Set();
+  for (let i = 0; i < existingValues.length; i += 1) {
+    existingKeys.add(buildArchiveRowKey_(existingValues[i]));
+  }
+  return rows.filter(row => !existingKeys.has(buildArchiveRowKey_(row)));
+}
+
+function rollbackSingleArchiveOp_(archiveSpreadsheet, op) {
+  try {
+    if (op.createdSheet && op.targetSheet && typeof archiveSpreadsheet.deleteSheet === 'function') {
+      archiveSpreadsheet.deleteSheet(op.targetSheet);
+      return;
+    }
+    if (op.writtenRows > 0 && op.targetSheet && typeof op.targetSheet.deleteRows === 'function') {
+      op.targetSheet.deleteRows(op.startRow, op.writtenRows);
+    }
+  } catch (rollbackError) {
+    if (typeof logError_ === 'function') {
+      logError_('data_archive', op.targetSheetName, 'rollback_failed', rollbackError);
+    }
+  }
+}
+
+function rollbackArchiveWrites_(archiveSpreadsheet, sheetsToProcess) {
+  for (let i = sheetsToProcess.length - 1; i >= 0; i -= 1) {
+    rollbackSingleArchiveOp_(archiveSpreadsheet, sheetsToProcess[i]);
+  }
+}
+
+function prepareArchiveOperations_(archiveSpreadsheet, groupedData, sortedYearMonths) {
+  return sortedYearMonths.map(yearMonth => {
     const targetSheetName = 'Raw_' + yearMonth.replace('-', '');
     const targetSheet = archiveSpreadsheet.getSheetByName(targetSheetName);
+    const allRows = groupedData.get(yearMonth);
+    const rowsToWrite = targetSheet ? filterUnarchivedRows_(targetSheet, allRows) : allRows;
     return {
       yearMonth,
-      rows: groupedData.get(yearMonth),
+      rows: allRows,
+      rowsToWrite,
       targetSheetName,
       targetSheet,
       isNewSheet: !targetSheet,
+      createdSheet: false,
+      writtenRows: 0,
       startRow: targetSheet ? targetSheet.getLastRow() + 1 : 2,
       currentMax: (targetSheet && typeof targetSheet.getMaxRows === 'function') ? targetSheet.getMaxRows() : 1000
     };
   });
+}
 
-  // Phase 2: Writes
-  for (const op of sheetsToProcess) {
-    if (op.isNewSheet) {
-      op.targetSheet = archiveSpreadsheet.insertSheet(op.targetSheetName);
-      op.targetSheet.appendRow(['timestamp', 'temp', 'press', 'hum', 'flag']);
-      op.currentMax = (typeof op.targetSheet.getMaxRows === 'function') ? op.targetSheet.getMaxRows() : 1000;
-    }
-
-    const requiredRows = op.startRow + op.rows.length - 1;
-    if (typeof op.targetSheet.insertRowsAfter === 'function' && op.currentMax < requiredRows) {
-      op.targetSheet.insertRowsAfter(op.currentMax, requiredRows - op.currentMax);
-    }
-    op.targetSheet.getRange(op.startRow, 1, op.rows.length, op.rows[0].length).setValues(op.rows);
+function writeArchiveOperation_(archiveSpreadsheet, op) {
+  if (op.rowsToWrite.length === 0) {
+    return;
+  }
+  if (op.isNewSheet) {
+    op.targetSheet = archiveSpreadsheet.insertSheet(op.targetSheetName);
+    op.createdSheet = true;
+    op.targetSheet.appendRow(['timestamp', 'temp', 'press', 'hum', 'flag']);
+    op.currentMax = (typeof op.targetSheet.getMaxRows === 'function') ? op.targetSheet.getMaxRows() : 1000;
   }
 
-  // Phase 3: Verifies (Reads)
-  let totalArchived = 0;
-  for (const op of sheetsToProcess) {
-    const verifyRange = op.targetSheet.getRange(op.startRow, 1, op.rows.length, 1).getValues();
-    if (verifyRange.length !== op.rows.length) {
-      const error = new Error(`Verification failed for ${op.yearMonth}. Expected ${op.rows.length} rows, got ${verifyRange.length}`);
-      if (typeof logError_ === 'function') {
-        logError_('data_archive', op.targetSheetName, 'verify_failed', error);
-      }
-      throw error;
-    }
-    totalArchived += op.rows.length;
+  const requiredRows = op.startRow + op.rowsToWrite.length - 1;
+  if (typeof op.targetSheet.insertRowsAfter === 'function' && op.currentMax < requiredRows) {
+    op.targetSheet.insertRowsAfter(op.currentMax, requiredRows - op.currentMax);
   }
+  applyArchiveTimestampFormat_(op.targetSheet, op.startRow, op.rowsToWrite.length, op.targetSheetName);
+  op.targetSheet.getRange(op.startRow, 1, op.rowsToWrite.length, op.rowsToWrite[0].length).setValues(op.rowsToWrite);
+  op.writtenRows = op.rowsToWrite.length;
+}
 
-  return totalArchived;
+function verifyArchiveOperation_(op) {
+  if (op.rowsToWrite.length === 0) {
+    return op.rows.length;
+  }
+  const verifyRangeObj = op.targetSheet.getRange(op.startRow, 1, op.rowsToWrite.length, 1);
+  const verifyRange = verifyRangeObj.getValues();
+  if (verifyRange.length !== op.rowsToWrite.length) {
+    const error = new Error(`Verification failed for ${op.yearMonth}. Expected ${op.rowsToWrite.length} rows, got ${verifyRange.length}`);
+    if (typeof logError_ === 'function') {
+      logError_('data_archive', op.targetSheetName, 'verify_failed', error);
+    }
+    throw error;
+  }
+  verifyArchiveTimestampFormat_(verifyRangeObj, op.targetSheetName);
+  return op.rows.length;
+}
+
+function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths) {
+  const sheetsToProcess = prepareArchiveOperations_(archiveSpreadsheet, groupedData, sortedYearMonths);
+
+  try {
+    // Phase 2: Writes
+    for (const op of sheetsToProcess) {
+      writeArchiveOperation_(archiveSpreadsheet, op);
+    }
+
+    // Phase 3: Verifies (Reads)
+    let totalArchived = 0;
+    for (const op of sheetsToProcess) {
+      totalArchived += verifyArchiveOperation_(op);
+    }
+
+    return totalArchived;
+  } catch (error) {
+    rollbackArchiveWrites_(archiveSpreadsheet, sheetsToProcess);
+    throw error;
+  }
 }
 
 function getArchiveSpreadsheets_(properties) {
@@ -247,6 +372,15 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     archiveOldData,
     updateDailyLastRowAfterPurge_,
+    applyArchiveTimestampFormat_,
+    verifyArchiveTimestampFormat_,
+    buildArchiveRowKey_,
+    filterUnarchivedRows_,
+    rollbackSingleArchiveOp_,
+    rollbackArchiveWrites_,
+    prepareArchiveOperations_,
+    writeArchiveOperation_,
+    verifyArchiveOperation_,
     writeToArchiveSheets_,
     getArchiveSpreadsheets_,
     runDataArchive_,

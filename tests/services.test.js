@@ -574,6 +574,132 @@ describe('LineBot & Ingest Edge Cases', () => {
     }
   });
 
+  test('Ingest: setValues 前に setNumberFormat("yyyy-MM-dd HH:mm:ss") が targetRow へ適用され、容量不足時は行拡張される', () => {
+    const tightEnv = createGasMockEnvironment({ initialMaxRows: 1 });
+    Object.assign(global, tightEnv.globals);
+
+    const payload = {
+      api_version: 1,
+      token: 'test-token',
+      temp: 22.1,
+      press: 1013.5,
+      hum: 48.2
+    };
+
+    const res = handleSensorPost_({
+      postData: { contents: JSON.stringify(payload) }
+    });
+    expect(JSON.parse(res.getContent())).toEqual({ ok: true });
+    expect(tightEnv.dataRows.length).toBe(2);
+
+    const ops = tightEnv.sheetOperations.map(o => o.op);
+    const insertIdx = ops.indexOf('insertRowsAfter');
+    const formatIdx = ops.indexOf('setNumberFormat');
+    const setValuesIdx = ops.indexOf('setValues');
+
+    expect(insertIdx).toBeGreaterThanOrEqual(0);
+    expect(formatIdx).toBeGreaterThan(insertIdx);
+    expect(setValuesIdx).toBeGreaterThan(formatIdx);
+
+    const formatOp = tightEnv.sheetOperations[formatIdx];
+    expect(formatOp).toMatchObject({
+      op: 'setNumberFormat',
+      row: 2,
+      col: 1,
+      format: 'yyyy-MM-dd HH:mm:ss'
+    });
+  });
+
+  test('Ingest: 一時的な setNumberFormat エラーはリトライで回復し、連続失敗時は追記せず internal_error を返す', () => {
+    Object.assign(global, env.globals);
+    const mockSheet = SpreadsheetApp.openById('test-spreadsheet-id').getSheetByName('DATA');
+    const origGetRange = mockSheet.getRange.bind(mockSheet);
+
+    let callCount = 0;
+    mockSheet.getRange = (row, col, numRows, numCols) => {
+      const range = origGetRange(row, col, numRows, numCols);
+      const origSetNumberFormat = range.setNumberFormat.bind(range);
+      range.setNumberFormat = (fmt) => {
+        callCount += 1;
+        if (callCount === 1) {
+          throw new Error('Service invoked too many times or transient error');
+        }
+        return origSetNumberFormat(fmt);
+      };
+      return range;
+    };
+
+    const payload1 = { api_version: 1, token: 'test-token', temp: 21.0, press: 1010.0, hum: 45.0 };
+    const res1 = handleSensorPost_({ postData: { contents: JSON.stringify(payload1) } });
+    expect(JSON.parse(res1.getContent())).toEqual({ ok: true });
+    expect(callCount).toBe(2);
+    expect(env.sleepCalls).toEqual([200]);
+    expect(getErrorLogEntries_().length).toBe(0);
+    expect(env.dataRows.length).toBe(2);
+
+    // 連続失敗する非型付き列エラー時は setValues を実行せず例外を投げ internal_error を返す（不整合行を追加しない）
+    mockSheet.getRange = (row, col, numRows, numCols) => {
+      const range = origGetRange(row, col, numRows, numCols);
+      range.setNumberFormat = () => {
+        throw new Error('Persistent API timeout');
+      };
+      return range;
+    };
+
+    const payload2 = { api_version: 1, token: 'test-token', temp: 21.5, press: 1010.5, hum: 45.5 };
+    const res2 = suppressConsoleError(() => handleSensorPost_({
+      postData: { contents: JSON.stringify(payload2) }
+    }));
+    expect(JSON.parse(res2.getContent())).toEqual({ ok: false, error: 'internal_error' });
+    expect(env.dataRows.length).toBe(2); // 追加されていない
+
+    const logEntries = getErrorLogEntries_();
+    expect(logEntries.some(e => e.errorCode === 'timestamp_format_failed')).toBe(true);
+    expect(logEntries.some(e => e.errorCode === 'internal_error')).toBe(true);
+  });
+
+  test('Ingest: setValues 後の表示形式検証で不一致を検出した場合は再適用で回復し、回復不能時は行をロールバックして internal_error を返す', () => {
+    Object.assign(global, env.globals);
+    const mockSheet = SpreadsheetApp.openById('test-spreadsheet-id').getSheetByName('DATA');
+    const origGetRange = mockSheet.getRange.bind(mockSheet);
+
+    // 1. setValues 直後の検証で一時的に不一致を返すが、再適用で回復するケース
+    let verifyAttempt = 0;
+    mockSheet.getRange = (row, col, numRows, numCols) => {
+      const range = origGetRange(row, col, numRows, numCols);
+      const origGetNumberFormats = range.getNumberFormats.bind(range);
+      range.getNumberFormats = () => {
+        verifyAttempt += 1;
+        if (verifyAttempt === 1) {
+          return [['yyyy/MM/dd HH:mm:ss']];
+        }
+        return origGetNumberFormats();
+      };
+      return range;
+    };
+
+    const payload1 = { api_version: 1, token: 'test-token', temp: 22.0, press: 1011.0, hum: 50.0 };
+    const res1 = handleSensorPost_({ postData: { contents: JSON.stringify(payload1) } });
+    expect(JSON.parse(res1.getContent())).toEqual({ ok: true });
+    expect(env.dataRows.length).toBe(2);
+
+    // 2. 再適用後も書式が一致しない場合はロールバック（deleteRow）して internal_error を返す
+    mockSheet.getRange = (row, col, numRows, numCols) => {
+      const range = origGetRange(row, col, numRows, numCols);
+      range.getDisplayValues = () => [['2026/12/17 09:50:00']];
+      return range;
+    };
+
+    const payload2 = { api_version: 1, token: 'test-token', temp: 22.5, press: 1011.5, hum: 51.0 };
+    const res2 = suppressConsoleError(() => handleSensorPost_({
+      postData: { contents: JSON.stringify(payload2) }
+    }));
+    expect(JSON.parse(res2.getContent())).toEqual({ ok: false, error: 'internal_error' });
+    expect(env.dataRows.length).toBe(2); // ロールバック済み
+    expect(env.sheetOperations.some(o => o.op === 'deleteRow' && o.rowPosition === 3)).toBe(true);
+    expect(getErrorLogEntries_().some(e => e.errorCode === 'timestamp_format_verification_failed')).toBe(true);
+  });
+
   test('LineBot: handleLineWebhook_ の不正JSONボディおよび buildGraphMessage_ の例外系', () => {
     // 1. handleLineWebhook_ の不正JSON
     const resBadJson = handleLineWebhook_({ postData: { contents: '{invalid-json' } });
@@ -1021,6 +1147,45 @@ describe('SetupTriggers & DebugTest Handlers', () => {
     expect(() => debugTest_checkAlertLogic()).not.toThrow();
     expect(() => debugTest_buildQuickChartUrl()).not.toThrow();
     expect(() => debugTest_handleLineWebhook_Trends()).not.toThrow();
+  });
+
+  test('DebugTest: debugTest_inspectRawDataTimestampFormats が文字列・無効なDate・表示形式不一致を検出する', () => {
+    const emptyResult = debugTest_inspectRawDataTimestampFormats();
+    expect(emptyResult).toEqual({ totalRows: 0, mismatchCount: 0, mismatches: [] });
+
+    const sheet = SpreadsheetApp.openById('test-spreadsheet-id').getSheetByName('DATA');
+    // Row 2: 正常（有効な Date + yyyy-MM-dd HH:mm:ss）
+    sheet.getRange(2, 1).setNumberFormat('yyyy-MM-dd HH:mm:ss');
+    env.dataRows.push([new Date('2026-12-03T10:56:00Z'), 19.7, 1006.7, 61.1, '']);
+    // Row 3: 表示形式不一致（有効な Date だが書式未設定で yyyy/MM/dd HH:mm:ss 表示）
+    env.dataRows.push([new Date('2026-12-03T10:57:13Z'), 19.78, 1006.75, 61.13, '']);
+    // Row 4: 内部型不一致（表示文字列は YYYY-MM-DD HH:MM:SS だが内部型が String）
+    sheet.getRange(4, 1).setNumberFormat('yyyy-MM-dd HH:mm:ss');
+    env.dataRows.push(['2026-12-03 19:58:00', 19.8, 1006.8, 61.2, '']);
+    // Row 5: 無効な Date（Invalid Date）
+    sheet.getRange(5, 1).setNumberFormat('yyyy-MM-dd HH:mm:ss');
+    env.dataRows.push([new Date('invalid-date'), 19.9, 1006.9, 61.3, '']);
+
+    const result = debugTest_inspectRawDataTimestampFormats();
+    expect(result.totalRows).toBe(4);
+    expect(result.mismatchCount).toBe(3);
+    expect(result.mismatches[0]).toMatchObject({
+      row: 3,
+      display: '2026/12/03 19:57:13',
+      type: 'Date',
+      reason: 'format_mismatch'
+    });
+    expect(result.mismatches[1]).toMatchObject({
+      row: 4,
+      display: '2026-12-03 19:58:00',
+      type: 'string',
+      reason: 'invalid_type'
+    });
+    expect(result.mismatches[2]).toMatchObject({
+      row: 5,
+      type: 'Date',
+      reason: 'invalid_date'
+    });
   });
 
   test('DebugTest: debugTest_showErrorLogs / debugTest_clearErrorLogs / debugTest_simulateSensorPost が正常動作する', () => {

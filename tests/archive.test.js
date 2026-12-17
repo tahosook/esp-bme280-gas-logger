@@ -4,6 +4,8 @@ const {
   getArchiveThresholdDate_,
   groupDataForArchive_,
   updateDailyLastRowAfterPurge_,
+  buildArchiveRowKey_,
+  filterUnarchivedRows_,
   writeToArchiveSheets_
 } = require('../gas/DataArchive.gs');
 const { fixedDate } = require('./helpers/mockGasEnvironment');
@@ -481,5 +483,503 @@ describe('writeToArchiveSheets_ row expansion', () => {
     const total = writeToArchiveSheets_(mockArchiveSpreadsheet, groupedData, ['2026-05']);
     expect(total).toBe(50);
     expect(insertRowsAfter).not.toHaveBeenCalled();
+  });
+
+  it('should apply yyyy-MM-dd HH:mm:ss number format to timestamp column before setValues', () => {
+    const callOrder = [];
+    const setNumberFormat = jest.fn().mockImplementation((fmt) => {
+      callOrder.push(['setNumberFormat', fmt]);
+    });
+    const setValues = jest.fn().mockImplementation(() => {
+      callOrder.push(['setValues']);
+    });
+
+    const mockTargetSheet = {
+      getLastRow: jest.fn().mockReturnValue(1),
+      getMaxRows: jest.fn().mockReturnValue(500),
+      insertRowsAfter: jest.fn(),
+      getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+        if (c === 1 && numCols === 1) {
+          return {
+            setNumberFormat,
+            getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()]))
+          };
+        }
+        return { setValues };
+      }),
+      appendRow: jest.fn()
+    };
+    const mockArchiveSpreadsheet = {
+      getSheetByName: jest.fn().mockReturnValue(null),
+      insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+    };
+    const groupedData = new Map([
+      ['2026-05', [[new Date('2026-05-01T00:00:00Z'), 20, 1010, 50, '']]]
+    ]);
+
+    const total = writeToArchiveSheets_(mockArchiveSpreadsheet, groupedData, ['2026-05']);
+    expect(total).toBe(1);
+    expect(setNumberFormat).toHaveBeenCalledWith('yyyy-MM-dd HH:mm:ss');
+    expect(callOrder).toEqual([['setNumberFormat', 'yyyy-MM-dd HH:mm:ss'], ['setValues']]);
+  });
+
+  it('should throw and NOT purge sourceSheet if setNumberFormat throws during archive', () => {
+    const origLogError = global.logError_;
+    const origDate = global.Date;
+    const origProps = global.PropertiesService;
+    const origApp = global.SpreadsheetApp;
+    const origGetRaw = global.getRawDataSheet_;
+
+    const logged = [];
+    global.logError_ = jest.fn().mockImplementation((op, target, code, err) => {
+      logged.push({ op, target, code, err });
+    });
+    global.Date = fixedDate('2026-08-15T00:00:00Z');
+
+    try {
+      const setValues = jest.fn();
+      const deleteRows = jest.fn();
+      const mockTargetSheet = {
+        getLastRow: jest.fn().mockReturnValue(1),
+        getMaxRows: jest.fn().mockReturnValue(500),
+        insertRowsAfter: jest.fn(),
+        getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+          if (c === 1 && numCols === 1) {
+            return {
+              setNumberFormat: jest.fn().mockImplementation(() => {
+                throw new Error('archive format failed');
+              }),
+              getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()]))
+            };
+          }
+          return { setValues };
+        }),
+        appendRow: jest.fn()
+      };
+      const mockSourceSheet = {
+        getLastRow: jest.fn().mockReturnValue(2),
+        getLastColumn: jest.fn().mockReturnValue(5),
+        getRange: jest.fn().mockReturnValue({
+          getValues: jest.fn().mockReturnValue([
+            [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, '']
+          ])
+        }),
+        deleteRows
+      };
+      const mockArchiveSpreadsheet = {
+        getSheetByName: jest.fn().mockImplementation((name) => {
+          if (name === 'Config') return { getDataRange: () => ({ getValues: () => [] }) };
+          return mockTargetSheet;
+        }),
+        insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+      };
+
+      global.PropertiesService = {
+        getScriptProperties: jest.fn().mockReturnValue({
+          getProperty: jest.fn().mockImplementation((key) => {
+            if (key === 'SPREADSHEET_ID') return 'mock_id';
+            if (key === 'SHEET_NAME') return 'RawData';
+            return null;
+          }),
+          getProperties: jest.fn().mockReturnValue({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = {
+        openById: jest.fn().mockReturnValue(mockArchiveSpreadsheet)
+      };
+      global.getRawDataSheet_ = jest.fn().mockReturnValue(mockSourceSheet);
+
+      expect(() => runDataArchive_()).toThrow('archive format failed');
+      expect(setValues).not.toHaveBeenCalled();
+      expect(deleteRows).not.toHaveBeenCalled();
+      expect(logged.some(e => e.op === 'data_archive' && e.code === 'timestamp_format_failed')).toBe(true);
+    } finally {
+      global.logError_ = origLogError;
+      global.Date = origDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
+    }
+  });
+
+  it('should throw and NOT purge sourceSheet if post-write timestamp verification fails', () => {
+    const origLogError = global.logError_;
+    const origDate = global.Date;
+    const origProps = global.PropertiesService;
+    const origApp = global.SpreadsheetApp;
+    const origGetRaw = global.getRawDataSheet_;
+
+    const logged = [];
+    global.logError_ = jest.fn().mockImplementation((op, target, code, err) => {
+      logged.push({ op, target, code, err });
+    });
+    global.Date = fixedDate('2026-08-15T00:00:00Z');
+
+    try {
+      const setValues = jest.fn();
+      const deleteRows = jest.fn();
+      const mockTargetSheet = {
+        getLastRow: jest.fn().mockReturnValue(1),
+        getMaxRows: jest.fn().mockReturnValue(500),
+        insertRowsAfter: jest.fn(),
+        getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+          if (c === 1 && numCols === 1) {
+            return {
+              setNumberFormat: jest.fn(),
+              getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()])),
+              getNumberFormats: jest.fn().mockReturnValue(Array(numRows).fill(['yyyy/MM/dd HH:mm:ss'])),
+              getDisplayValues: jest.fn().mockReturnValue(Array(numRows).fill(['2026/05/15 19:00:00']))
+            };
+          }
+          return { setValues };
+        }),
+        appendRow: jest.fn()
+      };
+      const mockSourceSheet = {
+        getLastRow: jest.fn().mockReturnValue(2),
+        getLastColumn: jest.fn().mockReturnValue(5),
+        getRange: jest.fn().mockReturnValue({
+          getValues: jest.fn().mockReturnValue([
+            [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25, 1010, 50, '']
+          ])
+        }),
+        deleteRows
+      };
+      const mockArchiveSpreadsheet = {
+        getSheetByName: jest.fn().mockImplementation((name) => {
+          if (name === 'Config') return { getDataRange: () => ({ getValues: () => [] }) };
+          return mockTargetSheet;
+        }),
+        insertSheet: jest.fn().mockReturnValue(mockTargetSheet)
+      };
+
+      global.PropertiesService = {
+        getScriptProperties: jest.fn().mockReturnValue({
+          getProperty: jest.fn().mockImplementation((key) => {
+            if (key === 'SPREADSHEET_ID') return 'mock_id';
+            if (key === 'SHEET_NAME') return 'RawData';
+            return null;
+          }),
+          getProperties: jest.fn().mockReturnValue({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = {
+        openById: jest.fn().mockReturnValue(mockArchiveSpreadsheet)
+      };
+      global.getRawDataSheet_ = jest.fn().mockReturnValue(mockSourceSheet);
+
+      expect(() => runDataArchive_()).toThrow(/Timestamp numberFormat verification failed/);
+      expect(setValues).toHaveBeenCalledTimes(1);
+      expect(deleteRows).not.toHaveBeenCalled();
+      expect(logged.some(e => e.op === 'data_archive' && e.code === 'timestamp_format_verify_failed')).toBe(true);
+    } finally {
+      global.logError_ = origLogError;
+      global.Date = origDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
+    }
+  });
+
+  it('should throw and NOT purge sourceSheet if post-write display value is slash format', () => {
+    const mockTargetSheet = {
+      getLastRow: jest.fn().mockReturnValue(1),
+      getMaxRows: jest.fn().mockReturnValue(500),
+      insertRowsAfter: jest.fn(),
+      getRange: jest.fn().mockImplementation((r, c, numRows, numCols) => {
+        if (c === 1 && numCols === 1) {
+          return {
+            setNumberFormat: jest.fn(),
+            getValues: jest.fn().mockReturnValue(Array(numRows).fill([new Date()])),
+            getNumberFormats: jest.fn().mockReturnValue(Array(numRows).fill(['yyyy-MM-dd HH:mm:ss'])),
+            getDisplayValues: jest.fn().mockReturnValue(Array(numRows).fill(['2026/05/15 19:00:00']))
+          };
+        }
+        return { setValues: jest.fn() };
+      }),
+      appendRow: jest.fn()
+    };
+    const origLogError = global.logError_;
+    global.logError_ = jest.fn();
+    try {
+      expect(() => {
+        verifyArchiveTimestampFormat_(mockTargetSheet.getRange(2, 1, 1, 1), 'Raw_202605');
+      }).toThrow(/Timestamp display verification failed/);
+    } finally {
+      global.logError_ = origLogError;
+    }
+  });
+
+  describe('rollback and idempotent retry on multi-month archive failures', () => {
+    let origLogError;
+    let origDate;
+    let origProps;
+    let origApp;
+    let origGetRaw;
+
+    function createStatefulSheet(initialRows = [], options = {}) {
+      const rows = initialRows.map(r => [...r]);
+      const formats = new Map();
+      let maxRows = 1000;
+      return {
+        rows,
+        formats,
+        getLastRow: () => rows.length,
+        getLastColumn: () => (rows[0] ? rows[0].length : 5),
+        getMaxRows: () => maxRows,
+        getDataRange: () => ({ getValues: () => rows }),
+        insertRowsAfter: (pos, count) => { maxRows += count; },
+        appendRow: (row) => { rows.push([...row]); },
+        deleteRows: (startRow, count) => {
+          if (options.failDeleteRows) {
+            throw new Error('simulated deleteRows failure');
+          }
+          rows.splice(startRow - 1, count);
+        },
+        getRange: (r, c, numRows = 1, numCols = 1) => ({
+          setNumberFormat: (fmt) => {
+            for (let i = 0; i < numRows; i += 1) {
+              formats.set(`${r + i}:${c}`, fmt);
+            }
+          },
+          setValues: (vals) => {
+            for (let i = 0; i < numRows; i += 1) {
+              const targetIdx = r - 1 + i;
+              if (!rows[targetIdx]) rows[targetIdx] = [];
+              for (let j = 0; j < numCols; j += 1) {
+                rows[targetIdx][c - 1 + j] = vals[i][j];
+              }
+            }
+          },
+          getValues: () => {
+            const out = [];
+            for (let i = 0; i < numRows; i += 1) {
+              const row = rows[r - 1 + i] || [];
+              out.push(row.slice(c - 1, c - 1 + numCols));
+            }
+            return out;
+          },
+          getNumberFormats: () => {
+            const out = [];
+            for (let i = 0; i < numRows; i += 1) {
+              const fmt = (options.overrideNumberFormat && options.overrideNumberFormat()) ||
+                formats.get(`${r + i}:${c}`) || 'yyyy-MM-dd HH:mm:ss';
+              out.push([fmt]);
+            }
+            return out;
+          },
+          getDisplayValues: () => {
+            const out = [];
+            for (let i = 0; i < numRows; i += 1) {
+              const val = rows[r - 1 + i] && rows[r - 1 + i][c - 1];
+              if (options.overrideDisplayValue && options.overrideDisplayValue()) {
+                out.push([options.overrideDisplayValue()]);
+              } else if (val instanceof Date) {
+                const jst = new Date(val.getTime() + 9 * 60 * 60 * 1000);
+                const pad = n => String(n).padStart(2, '0');
+                out.push([`${jst.getUTCFullYear()}-${pad(jst.getUTCMonth() + 1)}-${pad(jst.getUTCDate())} ${pad(jst.getUTCHours())}:${pad(jst.getUTCMinutes())}:${pad(jst.getUTCSeconds())}`]);
+              } else {
+                out.push([String(val || '')]);
+              }
+            }
+            return out;
+          }
+        })
+      };
+    }
+
+    beforeEach(() => {
+      origLogError = global.logError_;
+      origDate = global.Date;
+      origProps = global.PropertiesService;
+      origApp = global.SpreadsheetApp;
+      origGetRaw = global.getRawDataSheet_;
+      global.Date = fixedDate('2026-08-15T00:00:00Z');
+      global.logError_ = jest.fn();
+    });
+
+    afterEach(() => {
+      global.logError_ = origLogError;
+      global.Date = origDate;
+      global.PropertiesService = origProps;
+      global.SpreadsheetApp = origApp;
+      global.getRawDataSheet_ = origGetRaw;
+    });
+
+    it('should rollback both existing-sheet rows and new sheets on multi-month verification failure, preventing duplicates on retry', () => {
+      const existingMayRow = [new Date(Date.UTC(2026, 4, 1, 0, 0, 0)), 19.0, 1010.0, 45.0, ''];
+      const mayNewRow = [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25.0, 1010.0, 50.0, ''];
+      const juneRow = [new Date(Date.UTC(2026, 5, 10, 10, 0, 0)), 26.0, 1011.0, 55.0, ''];
+      const augRow = [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 28.0, 1012.0, 60.0, ''];
+
+      const sourceSheet = createStatefulSheet([
+        ['日時', 'temp', 'press', 'hum', 'flag'],
+        mayNewRow,
+        juneRow,
+        augRow
+      ]);
+      const maySheet = createStatefulSheet([
+        ['timestamp', 'temp', 'press', 'hum', 'flag'],
+        existingMayRow
+      ]);
+
+      let failJuneVerify = true;
+      const sheets = new Map([
+        ['Config', createStatefulSheet([])],
+        ['Raw_202605', maySheet]
+      ]);
+
+      const mockSpreadsheet = {
+        getSheetByName: (name) => sheets.get(name) || null,
+        insertSheet: (name) => {
+          const s = createStatefulSheet([], {
+            overrideNumberFormat: () => (failJuneVerify ? 'yyyy/MM/dd HH:mm:ss' : null)
+          });
+          sheets.set(name, s);
+          return s;
+        },
+        deleteSheet: (sheet) => {
+          for (const [k, v] of sheets.entries()) {
+            if (v === sheet) sheets.delete(k);
+          }
+        }
+      };
+
+      global.PropertiesService = {
+        getScriptProperties: () => ({
+          getProperty: (k) => (k === 'SPREADSHEET_ID' ? 'mock_id' : k === 'SHEET_NAME' ? 'RawData' : null),
+          getProperties: () => ({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = { openById: () => mockSpreadsheet };
+      global.getRawDataSheet_ = () => sourceSheet;
+
+      // 1回目: 6月シートの書式検証失敗 → 5月追記分はロールバック、6月新規シートも削除、元シートは無変更
+      expect(() => runDataArchive_()).toThrow(/Timestamp numberFormat verification failed/);
+      expect(maySheet.rows.length).toBe(2); // ヘッダー + existingMayRow のみ
+      expect(sheets.has('Raw_202606')).toBe(false);
+      expect(sourceSheet.rows.length).toBe(4); // パージされていない
+
+      // 2回目: 正常復旧して再実行 → 先行月(5月)も6月も重複ゼロでアーカイブ・パージ完了
+      failJuneVerify = false;
+      const result = runDataArchive_();
+      expect(result.status).toBe('success');
+      expect(result.archivedRows).toBe(2);
+      expect(maySheet.rows.length).toBe(3); // ヘッダー + existingMayRow + mayNewRow (重複なし)
+      expect(sheets.get('Raw_202606').rows.length).toBe(2); // ヘッダー + juneRow
+      expect(sourceSheet.rows.length).toBe(2); // ヘッダー + augRow のみ残存
+    });
+
+    it('should remain idempotent on retry even if prior month rows survived rollback after mid-batch failure', () => {
+      const mayRow = [new Date(Date.UTC(2026, 4, 15, 10, 0, 0)), 25.0, 1010.0, 50.0, ''];
+      const juneRow = [new Date(Date.UTC(2026, 5, 10, 10, 0, 0)), 26.0, 1011.0, 55.0, ''];
+      const augRow = [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 28.0, 1012.0, 60.0, ''];
+
+      const sourceSheet = createStatefulSheet([
+        ['日時', 'temp', 'press', 'hum', 'flag'],
+        mayRow,
+        juneRow,
+        augRow
+      ]);
+      // 先行月シートの deleteRows が失敗し、ロールバック出来ずに先行月行が残ってしまう極端な障害ケース
+      const maySheet = createStatefulSheet([
+        ['timestamp', 'temp', 'press', 'hum', 'flag']
+      ], { failDeleteRows: true });
+
+      let failJuneVerify = true;
+      const sheets = new Map([
+        ['Config', createStatefulSheet([])],
+        ['Raw_202605', maySheet]
+      ]);
+
+      const mockSpreadsheet = {
+        getSheetByName: (name) => sheets.get(name) || null,
+        insertSheet: (name) => {
+          const s = createStatefulSheet([], {
+            overrideNumberFormat: () => (failJuneVerify ? 'yyyy/MM/dd HH:mm:ss' : null)
+          });
+          sheets.set(name, s);
+          return s;
+        },
+        deleteSheet: (sheet) => {
+          for (const [k, v] of sheets.entries()) {
+            if (v === sheet) sheets.delete(k);
+          }
+        }
+      };
+
+      global.PropertiesService = {
+        getScriptProperties: () => ({
+          getProperty: (k) => (k === 'SPREADSHEET_ID' ? 'mock_id' : k === 'SHEET_NAME' ? 'RawData' : null),
+          getProperties: () => ({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = { openById: () => mockSpreadsheet };
+      global.getRawDataSheet_ = () => sourceSheet;
+
+      // 1回目: 6月で検証失敗、さらに5月ロールバックも失敗（rollback_failed ログ記録、mayRow は残存）
+      expect(() => runDataArchive_()).toThrow(/Timestamp numberFormat verification failed/);
+      expect(maySheet.rows.length).toBe(2); // mayRow が残存
+      expect(global.logError_).toHaveBeenCalledWith('data_archive', 'Raw_202605', 'rollback_failed', expect.any(Error));
+      expect(sourceSheet.rows.length).toBe(4); // 元データ未削除
+
+      // 2回目: 再実行しても filterUnarchivedRows_ により mayRow は重複追記されず、6月分のみ書いて元データを安全にパージ
+      failJuneVerify = false;
+      const result = runDataArchive_();
+      expect(result.status).toBe('success');
+      expect(result.archivedRows).toBe(2);
+      expect(maySheet.rows.length).toBe(2); // 重複せず 1 件のまま！
+      expect(sheets.get('Raw_202606').rows.length).toBe(2); // ヘッダー + juneRow
+      expect(sourceSheet.rows.length).toBe(2); // ヘッダー + augRow のみ残存
+    });
+
+    it('should distinguish rows within the same second by millisecond precision (ts.getTime()) without dropping unarchived rows', () => {
+      const sameSecMs100 = new Date('2026-05-15T10:00:00.100Z');
+      const sameSecMs900 = new Date('2026-05-15T10:00:00.900Z');
+      const rowMs100 = [sameSecMs100, 25.0, 1010.0, 50.0, ''];
+      const rowMs900 = [sameSecMs900, 25.0, 1010.0, 50.0, ''];
+
+      // buildArchiveRowKey_: 同じ秒かつ同一値でもミリ秒が異なれば別キーになる
+      expect(buildArchiveRowKey_(rowMs100)).not.toBe(buildArchiveRowKey_(rowMs900));
+      expect(buildArchiveRowKey_(['2026-05-15T10:00:00.100Z', 25.0, 1010.0, 50.0])).toBe(buildArchiveRowKey_(rowMs100));
+      expect(buildArchiveRowKey_(['invalid-ts', 25.0, 1010.0, 50.0])).toBe('invalid-ts|25|1010|50');
+
+      const augRow = [new Date(Date.UTC(2026, 7, 5, 10, 0, 0)), 28.0, 1012.0, 60.0, ''];
+      const sourceSheet = createStatefulSheet([
+        ['日時', 'temp', 'press', 'hum', 'flag'],
+        rowMs100,
+        rowMs900,
+        augRow
+      ]);
+      // 既に .100Z だけがアーカイブシートに存在する状態
+      const maySheet = createStatefulSheet([
+        ['timestamp', 'temp', 'press', 'hum', 'flag'],
+        rowMs100
+      ]);
+
+      const sheets = new Map([
+        ['Config', createStatefulSheet([])],
+        ['Raw_202605', maySheet]
+      ]);
+
+      global.PropertiesService = {
+        getScriptProperties: () => ({
+          getProperty: (k) => (k === 'SPREADSHEET_ID' ? 'mock_id' : k === 'SHEET_NAME' ? 'RawData' : null),
+          getProperties: () => ({ SPREADSHEET_ID: 'mock_id', SHEET_NAME: 'RawData' })
+        })
+      };
+      global.SpreadsheetApp = { openById: () => ({ getSheetByName: (n) => sheets.get(n) || null }) };
+      global.getRawDataSheet_ = () => sourceSheet;
+
+      // .900Z は同一視されず追記され、既存 .100Z は重複せず、両方パージされる
+      expect(filterUnarchivedRows_(maySheet, [rowMs100, rowMs900])).toEqual([rowMs900]);
+      const result = runDataArchive_();
+      expect(result.status).toBe('success');
+      expect(result.archivedRows).toBe(2);
+      expect(maySheet.rows.length).toBe(3); // ヘッダー + rowMs100 + rowMs900
+      expect(maySheet.rows[1][0].getTime()).toBe(sameSecMs100.getTime());
+      expect(maySheet.rows[2][0].getTime()).toBe(sameSecMs900.getTime());
+      expect(sourceSheet.rows.length).toBe(2); // ヘッダー + augRow のみ残存
+    });
   });
 });
