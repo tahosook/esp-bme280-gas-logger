@@ -54,10 +54,10 @@ function maskSecret_(text) {
   }
   let masked = text;
   for (const key of SENSITIVE_KEYS) {
-    const escapedKey = key.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&');
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = key.toLowerCase() === 'authorization'
       ? new RegExp(escapedKey + '\\s*[:=]\\s*(?:\\S+\\s+)?\\S+', 'gi')
-      : new RegExp(escapedKey + '(?:\\s*[:=]\\s*\\S+)?', 'gi');
+      : new RegExp(escapedKey + '(?:\\s*[:=]\\s*\\S+|\\s+\\S+)?', 'gi');
     masked = masked.replace(pattern, '***');
   }
   return masked;

@@ -78,16 +78,17 @@ function handleSnoozeCustomPostback_(event) {
   const lock = LockService.getScriptLock();
   const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
   const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
+  let messages;
   lock.waitLock(timeoutMs);
   try {
     const properties = PropertiesService.getScriptProperties();
     properties.setProperty(LINE_BOT_PROPERTIES.skipUntil, String(targetMs));
     properties.setProperty(LINE_BOT_PROPERTIES.legacySkipUntil, String(targetMs));
-    const messages = buildSkipFlexMessage_(targetMs);
-    replyMessageObjects_(replyToken, messages);
+    messages = buildSkipFlexMessage_(targetMs);
   } finally {
     lock.releaseLock();
   }
+  replyMessageObjects_(replyToken, messages);
 }
 
 function handlePostbackEvent_(event) {
@@ -103,6 +104,10 @@ function verifyLineSignature_(body, signature, channelSecret) {
   try {
     const hmac = Utilities.computeHmacSha256Signature(body, channelSecret);
     const computedSignature = Utilities.base64Encode(hmac);
+
+    if (typeof secureCompare_ === 'function') {
+      return secureCompare_(signature, computedSignature);
+    }
 
     if (typeof signature !== 'string' || signature.length !== computedSignature.length) {
       return false;
@@ -122,6 +127,7 @@ function handleSnoozeCommand_(replyToken) {
   const lock = LockService.getScriptLock();
   const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
   const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
+  let messages;
   lock.waitLock(timeoutMs);
   try {
     const targetHour = typeof config.SKIP_UNTIL_HOUR === 'number' ? config.SKIP_UNTIL_HOUR : 8;
@@ -131,11 +137,11 @@ function handleSnoozeCommand_(replyToken) {
     const properties = PropertiesService.getScriptProperties();
     properties.setProperty(LINE_BOT_PROPERTIES.skipUntil, String(skipUntil));
     properties.setProperty(LINE_BOT_PROPERTIES.legacySkipUntil, String(skipUntil));
-    const messages = buildSkipFlexMessage_(skipUntil);
-    replyMessageObjects_(replyToken, messages);
+    messages = buildSkipFlexMessage_(skipUntil);
   } finally {
     lock.releaseLock();
   }
+  replyMessageObjects_(replyToken, messages);
 }
 
 function handleClearCommand_(replyToken) {
@@ -150,10 +156,10 @@ function handleClearCommand_(replyToken) {
     const properties = PropertiesService.getScriptProperties();
     properties.deleteProperty(LINE_BOT_PROPERTIES.skipUntil);
     properties.deleteProperty(LINE_BOT_PROPERTIES.legacySkipUntil);
-    replyMessage_(replyToken, '🔔 監視状態およびスヌーズ設定をリセットしました（監視再開）。');
   } finally {
     lock.releaseLock();
   }
+  replyMessage_(replyToken, '🔔 監視状態およびスヌーズ設定をリセットしました（監視再開）。');
 }
 
 function dispatchTextMessageCommand_(normalized, replyToken) {

@@ -43,6 +43,15 @@ function classifyDiscomfortIndex_(di) {
   }
 }
 
+function getJstHoursMinutes_(ts) {
+  const d = Object.prototype.toString.call(ts) === '[object Date]' ? ts : new Date(ts);
+  const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+  return {
+    hours: jst.getUTCHours(),
+    minutes: jst.getUTCMinutes()
+  };
+}
+
 /**
  * Builds QuickChart Configuration object for 24h temperature and humidity.
  * @param {Array} records - Array of [timestamp, temp, press, hum]
@@ -56,20 +65,11 @@ function buildQuickChartConfig_(records) {
   const hums = [];
 
   records.forEach(row => {
-    let dateStr;
-    const ts = row[0];
-    if (Object.prototype.toString.call(ts) === '[object Date]') {
-      const h = String(ts.getHours()).padStart(2, '0');
-      const m = String(ts.getMinutes()).padStart(2, '0');
-      dateStr = `${h}:${m}`;
-    } else {
-      const d = new Date(ts);
-      const h = String(d.getHours()).padStart(2, '0');
-      const m = String(d.getMinutes()).padStart(2, '0');
-      dateStr = `${h}:${m}`;
-    }
+    const { hours, minutes } = getJstHoursMinutes_(row[0]);
+    const h = String(hours).padStart(2, '0');
+    const m = String(minutes).padStart(2, '0');
 
-    labels.push(dateStr);
+    labels.push(`${h}:${m}`);
     temps.push(Number(Number(row[1]).toFixed(1)));
     hums.push(Number(Number(row[3]).toFixed(1)));
   });
@@ -173,10 +173,7 @@ function sampleRecordsForChart_(records, count) {
 
   for (let i = 0; i < sampled.length; i += 1) {
     const row = sampled[i];
-    const ts = row[0];
-    const d = (ts instanceof Date) ? ts : new Date(ts);
-    const h = d.getHours();
-    const m = d.getMinutes();
+    const { hours: h, minutes: m } = getJstHoursMinutes_(row[0]);
     let label = '';
     // Show label on first point, last point, or every 3 hours
     if (i === 0 || i === sampled.length - 1 || (h % 3 === 0 && h !== lastLabeledHour)) {
@@ -570,6 +567,7 @@ if (typeof module !== 'undefined' && module.exports) {
     extractRawValues_,
     filterValidChartRecords_,
     isValidChartDate_,
+    getJstHoursMinutes_,
     sampleRecordsForChart_,
     buildLineChartConfig_,
     isSensorAnomaly_,

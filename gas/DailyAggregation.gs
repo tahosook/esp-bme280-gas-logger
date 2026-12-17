@@ -159,7 +159,7 @@ function parseDateInput_(dateInput, format) {
     return isNaN(dateInput.getTime()) ? null : dateInput;
   }
 
-  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateInput)) {
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
     if (!format || format === 'yyyy-MM-dd') {
       return dateInput.substring(0, 10);
     }
