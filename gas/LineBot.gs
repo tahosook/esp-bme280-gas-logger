@@ -63,6 +63,23 @@ function handleLineWebhook_(e) {
   return successResponse_();
 }
 
+function withLineScriptLock_(fn) {
+  const lock = LockService.getScriptLock();
+  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
+  const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
+  lock.waitLock(timeoutMs);
+  try {
+    return fn(PropertiesService.getScriptProperties(), config);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveSnoozeUntilProperties_(properties, targetMs) {
+  properties.setProperty(LINE_BOT_PROPERTIES.skipUntil, String(targetMs));
+  properties.setProperty(LINE_BOT_PROPERTIES.legacySkipUntil, String(targetMs));
+}
+
 function handleSnoozeCustomPostback_(event) {
   const replyToken = event.replyToken;
   const datetimeStr = event.postback.params ? event.postback.params.datetime : null;
@@ -75,19 +92,10 @@ function handleSnoozeCustomPostback_(event) {
     return;
   }
 
-  const lock = LockService.getScriptLock();
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
-  const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
-  let messages;
-  lock.waitLock(timeoutMs);
-  try {
-    const properties = PropertiesService.getScriptProperties();
-    properties.setProperty(LINE_BOT_PROPERTIES.skipUntil, String(targetMs));
-    properties.setProperty(LINE_BOT_PROPERTIES.legacySkipUntil, String(targetMs));
-    messages = buildSkipFlexMessage_(targetMs);
-  } finally {
-    lock.releaseLock();
-  }
+  const messages = withLineScriptLock_((properties) => {
+    saveSnoozeUntilProperties_(properties, targetMs);
+    return buildSkipFlexMessage_(targetMs);
+  });
   replyMessageObjects_(replyToken, messages);
 }
 
@@ -124,41 +132,25 @@ function verifyLineSignature_(body, signature, channelSecret) {
 }
 
 function handleSnoozeCommand_(replyToken) {
-  const lock = LockService.getScriptLock();
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
-  const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
-  let messages;
-  lock.waitLock(timeoutMs);
-  try {
+  const messages = withLineScriptLock_((properties, config) => {
     const targetHour = typeof config.SKIP_UNTIL_HOUR === 'number' ? config.SKIP_UNTIL_HOUR : 8;
     const skipUntil = typeof calculateNextMorning8Am_ === 'function'
       ? calculateNextMorning8Am_(Date.now(), targetHour)
       : Date.now() + 8 * 3600 * 1000;
-    const properties = PropertiesService.getScriptProperties();
-    properties.setProperty(LINE_BOT_PROPERTIES.skipUntil, String(skipUntil));
-    properties.setProperty(LINE_BOT_PROPERTIES.legacySkipUntil, String(skipUntil));
-    messages = buildSkipFlexMessage_(skipUntil);
-  } finally {
-    lock.releaseLock();
-  }
+    saveSnoozeUntilProperties_(properties, skipUntil);
+    return buildSkipFlexMessage_(skipUntil);
+  });
   replyMessageObjects_(replyToken, messages);
 }
 
 function handleClearCommand_(replyToken) {
-  const lock = LockService.getScriptLock();
-  const config = typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {};
-  const timeoutMs = config.LINE_LOCK_TIMEOUT_MS || 2000;
-  lock.waitLock(timeoutMs);
-  try {
+  withLineScriptLock_((properties) => {
     if (typeof resetMonitorStates_ === 'function') {
       resetMonitorStates_();
     }
-    const properties = PropertiesService.getScriptProperties();
     properties.deleteProperty(LINE_BOT_PROPERTIES.skipUntil);
     properties.deleteProperty(LINE_BOT_PROPERTIES.legacySkipUntil);
-  } finally {
-    lock.releaseLock();
-  }
+  });
   replyMessage_(replyToken, '🔔 監視状態およびスヌーズ設定をリセットしました（監視再開）。');
 }
 
@@ -231,14 +223,12 @@ function normalizeText_(text) {
 }
 
 function getGraphTargetSheet_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
-  if (!spreadsheetId) {
-    return null;
-  }
-
   try {
-    const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+    const spreadsheetId = properties.getProperty(SCRIPT_PROPERTY_KEYS.spreadsheetId);
+    if (!spreadsheetId) {
+      return null;
+    }
+    const spreadsheet = openConfiguredSpreadsheet_(properties);
     return getRawDataSheet_(spreadsheet, properties) || spreadsheet.getActiveSheet();
   } catch (err) {
     console.error('Failed to open spreadsheet:', err);
@@ -354,19 +344,8 @@ function getPastPressureFromSheet_(properties) {
     return null;
   }
   try {
-    const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId)
-      ? SCRIPT_PROPERTY_KEYS.spreadsheetId
-      : 'SPREADSHEET_ID';
-    const spreadsheetId = typeof properties.getProperty === 'function'
-      ? properties.getProperty(spreadsheetIdKey)
-      : properties[spreadsheetIdKey];
-    if (!spreadsheetId) {
-      return null;
-    }
-    const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-    const sheet = (typeof getRawDataSheet_ === 'function')
-      ? getRawDataSheet_(spreadsheet, properties)
-      : spreadsheet.getActiveSheet();
+    const spreadsheet = openConfiguredSpreadsheet_(properties);
+    const sheet = getRawDataSheet_(spreadsheet, properties) || spreadsheet.getActiveSheet();
     if (!sheet || sheet.getLastRow() < 2) {
       return null;
     }
@@ -465,12 +444,9 @@ function formatStatusMeasurements_(lastValid, states, pastPress) {
 }
 /* eslint-enable complexity */
 
-/* eslint-disable complexity -- Keep Flex Message construction cohesive to avoid unnecessary helper/call-chain fragmentation. */
 function buildStatusFlexMessage_() {
   const properties = PropertiesService.getScriptProperties();
-  const skipUntil = typeof getSnoozeUntilProperty_ === 'function'
-    ? getSnoozeUntilProperty_(properties)
-    : (properties.getProperty(LINE_BOT_PROPERTIES.skipUntil) || properties.getProperty('MONITOR_SKIP_UNTIL'));
+  const skipUntil = getSnoozeUntilProperty_(properties);
   const isSnooze = typeof isSnoozeActive_ === 'function' ? isSnoozeActive_(skipUntil, Date.now()) : false;
   const snoozeTimeStr = typeof formatSnoozeUntilJst_ === 'function' ? formatSnoozeUntilJst_(skipUntil) : '';
 
@@ -622,11 +598,10 @@ function buildStatusFlexMessage_() {
   };
   return [flexJson];
 }
-/* eslint-enable complexity */
 
 function buildSkipFlexMessage_(skipUntil) {
   const properties = PropertiesService.getScriptProperties();
-  const untilVal = skipUntil || (typeof getSnoozeUntilProperty_ === 'function' ? getSnoozeUntilProperty_(properties) : properties.getProperty(LINE_BOT_PROPERTIES.skipUntil));
+  const untilVal = skipUntil || getSnoozeUntilProperty_(properties);
   const snoozeTimeStr = typeof formatSnoozeUntilJst_ === 'function' ? formatSnoozeUntilJst_(untilVal) : '';
 
   const flexJson = {
@@ -766,9 +741,7 @@ function pushMonitorNotification_(text) {
   }
 
   const properties = PropertiesService.getScriptProperties();
-  const skipUntil = typeof getSnoozeUntilProperty_ === 'function'
-    ? getSnoozeUntilProperty_(properties)
-    : (properties.getProperty(LINE_BOT_PROPERTIES.skipUntil) || properties.getProperty('MONITOR_SKIP_UNTIL'));
+  const skipUntil = getSnoozeUntilProperty_(properties);
   if (typeof isSnoozeActive_ === 'function' && isSnoozeActive_(skipUntil, Date.now())) {
     return false;
   }
@@ -789,7 +762,7 @@ function pushMonitorNotification_(text) {
     return false;
   }
 
-  const messages = typeof buildAlertFlexMessage_ === 'function' ? buildAlertFlexMessage_(text) : [{ type: 'text', text: text }];
+  const messages = buildAlertFlexMessage_(text);
   return pushMessageObjects_(userId, messages, channelAccessToken);
 }
 
@@ -850,6 +823,8 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LINE_BOT_PROPERTIES,
     getSnoozeUntilProperty_,
+    withLineScriptLock_,
+    saveSnoozeUntilProperties_,
     extractLineSignature_,
     dispatchLineEvents_,
     handleLineWebhook_,

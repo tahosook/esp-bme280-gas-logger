@@ -160,18 +160,10 @@ function applyMonitorStateSafely_(sheet, lastAppendedRow, payload, preloadedConf
 }
 
 function getIngestSheet_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
-  if (!spreadsheetId) {
-    throw new Error('missing spreadsheet configuration');
-  }
-
-  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-  const sheet = getRawDataSheet_(spreadsheet, properties);
-  if (!sheet) {
-    throw new Error('sheet not found');
-  }
-  return sheet;
+  return getRequiredRawDataSheet_(properties, {
+    missingConfigMessage: 'missing spreadsheet configuration',
+    missingSheetMessage: 'sheet not found'
+  }).sheet;
 }
 
 function isTypedColumnFormatError_(error) {
@@ -220,9 +212,10 @@ function hasValidTimestampDisplay_(sheet, row, expectedFormat) {
     }
   }
   if (typeof range.getDisplayValues === 'function') {
+    const expectedDisplayRegex = (typeof TIMESTAMP_DISPLAY_REGEX !== 'undefined' && TIMESTAMP_DISPLAY_REGEX) || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
     const displays = range.getDisplayValues();
     const displayVal = (displays && displays[0] && displays[0][0] !== undefined) ? String(displays[0][0]) : '';
-    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+    if (!expectedDisplayRegex.test(displayVal)) {
       return false;
     }
   }

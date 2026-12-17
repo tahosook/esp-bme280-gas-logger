@@ -11,16 +11,10 @@ function aggregateMonthly() {
 }
 
 function getMonthlyAggregationSheets_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
-  if (!spreadsheetId) {
-    const error = new Error('missing spreadsheet configuration');
-    if (typeof logError_ === 'function') {
-      logError_('monthly_aggregation', 'Config', 'missing_spreadsheet_id', error);
-    }
-    throw error;
-  }
-  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  const spreadsheet = openConfiguredSpreadsheet_(properties, {
+    logOperation: 'monthly_aggregation',
+    missingConfigMessage: 'missing spreadsheet configuration'
+  });
 
   const dailySheet = spreadsheet.getSheetByName(MONTHLY_SOURCE_DAILY_SHEET_NAME);
   if (!dailySheet) {
@@ -76,7 +70,20 @@ function appendMonthlyDataRows_(monthlySheet, monthlyBuckets, existingMonthlyDat
   return { sortedYearMonths, appendedCount };
 }
 
-/* eslint-disable complexity -- Keep monthly aggregation workflow sequential and cohesive without intermediate wrapper layers. */
+function runArchiveAfterMonthly_() {
+  if (typeof runDataArchive_ !== 'function') {
+    return undefined;
+  }
+  try {
+    return runDataArchive_();
+  } catch (archiveError) {
+    if (typeof logError_ === 'function') {
+      logError_('monthly_aggregation', 'DataArchive', 'archive_failed', archiveError);
+    }
+    return undefined;
+  }
+}
+
 function runMonthlyAggregation_() {
   const properties = PropertiesService.getScriptProperties();
   const { dailySheet, monthlySheet } = getMonthlyAggregationSheets_(properties);
@@ -103,9 +110,7 @@ function runMonthlyAggregation_() {
     const numRows = totalDailyRows - lastProcessedRow;
     const dailyValues = dailySheet.getRange(startRow, 1, numRows, 12).getValues();
 
-    const now = new Date();
-    const currentYearMonth = formatYearMonthTokyo_(now);
-
+    const currentYearMonth = formatYearMonthTokyo_(new Date());
     const { monthlyBuckets, lastConfirmedRow } = processMonthlyDataRows_(dailyValues, startRow, currentYearMonth, lastProcessedRow);
 
     const existingMonthlyDates = getExistingMonthlyDates_(monthlySheet);
@@ -121,14 +126,9 @@ function runMonthlyAggregation_() {
       lastProcessedRow: lastConfirmedRow
     };
 
-    try {
-      if (typeof runDataArchive_ === 'function') {
-        result.archive = runDataArchive_();
-      }
-    } catch (archiveError) {
-      if (typeof logError_ === 'function') {
-        logError_('monthly_aggregation', 'DataArchive', 'archive_failed', archiveError);
-      }
+    const archiveResult = runArchiveAfterMonthly_();
+    if (archiveResult !== undefined) {
+      result.archive = archiveResult;
     }
 
     return result;
@@ -141,7 +141,6 @@ function runMonthlyAggregation_() {
     lock.releaseLock();
   }
 }
-/* eslint-enable complexity */
 
 function getExistingMonthlyDates_(monthlySheet) {
   const existingDates = new Set();
@@ -310,6 +309,7 @@ if (typeof module !== 'undefined' && module.exports) {
     aggregateMonthly,
     getMonthlyAggregationSheets_,
     appendMonthlyDataRows_,
+    runArchiveAfterMonthly_,
     runMonthlyAggregation_,
     getExistingMonthlyDates_,
     formatYearMonthTokyo_,

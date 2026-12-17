@@ -23,17 +23,21 @@ function applyArchiveTimestampFormat_(targetSheet, startRow, numRows, targetShee
   }
 }
 
+function throwArchiveVerifyError_(targetSheetName, errorCode, message) {
+  const error = new Error(message);
+  if (typeof logError_ === 'function') {
+    logError_('data_archive', targetSheetName, errorCode, error);
+  }
+  throw error;
+}
+
 function verifyArchiveTimestampFormat_(verifyRangeObj, targetSheetName) {
   const expectedFormat = (typeof TIMESTAMP_NUMBER_FORMAT !== 'undefined' && TIMESTAMP_NUMBER_FORMAT) || 'yyyy-MM-dd HH:mm:ss';
   if (typeof verifyRangeObj.getNumberFormats === 'function') {
     const formats = verifyRangeObj.getNumberFormats();
     for (let i = 0; i < formats.length; i += 1) {
       if (formats[i][0] !== expectedFormat) {
-        const error = new Error(`Timestamp numberFormat verification failed for ${targetSheetName} at offset ${i}: ${formats[i][0]}`);
-        if (typeof logError_ === 'function') {
-          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
-        }
-        throw error;
+        throwArchiveVerifyError_(targetSheetName, 'timestamp_format_verify_failed', `Timestamp numberFormat verification failed for ${targetSheetName} at offset ${i}: ${formats[i][0]}`);
       }
     }
   }
@@ -41,12 +45,8 @@ function verifyArchiveTimestampFormat_(verifyRangeObj, targetSheetName) {
     const displays = verifyRangeObj.getDisplayValues();
     for (let i = 0; i < displays.length; i += 1) {
       const displayVal = String(displays[i][0] || '');
-      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
-        const error = new Error(`Timestamp display verification failed for ${targetSheetName} at offset ${i}: ${displayVal}`);
-        if (typeof logError_ === 'function') {
-          logError_('data_archive', targetSheetName, 'timestamp_format_verify_failed', error);
-        }
-        throw error;
+      if (!TIMESTAMP_DISPLAY_REGEX.test(displayVal)) {
+        throwArchiveVerifyError_(targetSheetName, 'timestamp_format_verify_failed', `Timestamp display verification failed for ${targetSheetName} at offset ${i}: ${displayVal}`);
       }
     }
   }
@@ -180,31 +180,16 @@ function writeToArchiveSheets_(archiveSpreadsheet, groupedData, sortedYearMonths
 }
 
 function getArchiveSpreadsheets_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
+  const { spreadsheet, sheet: sourceSheet } = getRequiredRawDataSheet_(properties, {
+    logOperation: 'data_archive',
+    missingConfigMessage: 'missing spreadsheet configuration for archive',
+    missingSheetMessage: 'Source raw data sheet not found',
+    missingSheetTarget: 'SourceSheet',
+    missingSheetCode: 'sheet_not_found'
+  });
 
-  if (!spreadsheetId) {
-    const error = new Error('missing spreadsheet configuration for archive');
-    if (typeof logError_ === 'function') {
-      logError_('data_archive', 'Config', 'missing_spreadsheet_id', error);
-    }
-    throw error;
-  }
-
-  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-  const sourceSheet = getRawDataSheet_(spreadsheet, properties);
-
-  if (!sourceSheet) {
-    const error = new Error('Source raw data sheet not found');
-    if (typeof logError_ === 'function') {
-      logError_('data_archive', 'SourceSheet', 'sheet_not_found', error);
-    }
-    throw error;
-  }
-
-  const archiveSpreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.archiveSpreadsheetId) || 'ARCHIVE_SPREADSHEET_ID';
-  const archiveSpreadsheetId = properties.getProperty(archiveSpreadsheetIdKey) || spreadsheetId;
-  const archiveSpreadsheet = SpreadsheetApp.openById(archiveSpreadsheetId);
+  const archiveSpreadsheetId = properties.getProperty(SCRIPT_PROPERTY_KEYS.archiveSpreadsheetId);
+  const archiveSpreadsheet = archiveSpreadsheetId ? SpreadsheetApp.openById(archiveSpreadsheetId) : spreadsheet;
 
   return { sourceSheet, archiveSpreadsheet };
 }
@@ -303,7 +288,7 @@ function getArchiveThresholdDate_(dateInput, retentionMonths) {
  *
  * 【設計上の不変条件と deleteRows(2, totalArchived) が安全な理由】
  * 1. RawData は Ingest.gs において GAS サーバー時刻（now = new Date()）を LockService 排他制御下で
- *    appendRow するため、設計上「時系列昇順かつ追記専用（chronological append-only）」です。
+ *    setValues するため、設計上「時系列昇順かつ追記専用（chronological append-only）」です。
  * 2. 本関数は先頭（Row 2 = values[0]）から 1 行ずつ走査し、以下のいずれかで即時 break（走査中断）します:
  *    - タイムスタンプの欠損または無効値（先頭からの連続性が保証できないため安全終了）
  *    - 時系列の逆転（万一データ順序が崩れていた場合、新しいデータ以降を巻き込まないよう安全終了）
@@ -373,6 +358,7 @@ if (typeof module !== 'undefined' && module.exports) {
     archiveOldData,
     updateDailyLastRowAfterPurge_,
     applyArchiveTimestampFormat_,
+    throwArchiveVerifyError_,
     verifyArchiveTimestampFormat_,
     buildArchiveRowKey_,
     filterUnarchivedRows_,

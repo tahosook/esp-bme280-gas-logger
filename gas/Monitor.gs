@@ -5,13 +5,22 @@ const MONITOR_PROPERTIES = {
 };
 
 const DEFAULT_THRESHOLDS = {
-  temp: { over: 29.0, hysteresis: 1.0 },
-  hum: { over: 100.0, hysteresis: 5.0 },
-  discomfortIndex: { over: 79.0, hysteresis: 1.0 }
+  temp: {
+    over: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_TEMP_OVER) || 29.0,
+    hysteresis: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_TEMP_HYSTERESIS) || 1.0
+  },
+  hum: {
+    over: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_HUM_OVER) || 100.0,
+    hysteresis: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_HUM_HYSTERESIS) || 5.0
+  },
+  discomfortIndex: {
+    over: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_DI_OVER) || 79.0,
+    hysteresis: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_DI_HYSTERESIS) || 1.0
+  }
 };
 
 const DEFAULT_SMOOTHING = {
-  consecutiveK: 2
+  consecutiveK: (typeof DEFAULT_CONFIG !== 'undefined' && DEFAULT_CONFIG.MONITOR_CONSECUTIVE_K) || 2
 };
 
 // ==========================================
@@ -277,10 +286,11 @@ function loadAlertSnoozeUntil_(properties) {
 
 function getAnomalyLimits_(preloadedConfig) {
   const config = preloadedConfig || (typeof getMergedConfig_ === 'function' ? getMergedConfig_() : {});
+  const defaults = typeof DEFAULT_CONFIG !== 'undefined' ? DEFAULT_CONFIG : {};
   return {
-    temp: getConfigNumber_(config, ['ANOMALY_TEMP'], 5.0),
-    hum: getConfigNumber_(config, ['ANOMALY_HUM'], 30.0),
-    press: getConfigNumber_(config, ['ANOMALY_PRESS'], 20.0)
+    temp: getConfigNumber_(config, ['ANOMALY_TEMP'], defaults.ANOMALY_TEMP || 5.0),
+    hum: getConfigNumber_(config, ['ANOMALY_HUM'], defaults.ANOMALY_HUM || 30.0),
+    press: getConfigNumber_(config, ['ANOMALY_PRESS'], defaults.ANOMALY_PRESS || 20.0)
   };
 }
 
@@ -351,13 +361,7 @@ function saveMonitorStates_(properties, states) {
   for (const [key, value] of Object.entries(states)) {
     updates[MONITOR_PROPERTIES.statePrefix + key] = JSON.stringify(value);
   }
-  if (typeof properties.setProperties === 'function') {
-    properties.setProperties(updates);
-  } else if (typeof properties.setProperty === 'function') {
-    for (const [key, value] of Object.entries(updates)) {
-      properties.setProperty(key, value);
-    }
-  }
+  commitMonitorUpdates_(properties, updates);
 }
 
 function loadLastValidMeasurement_(properties) {
@@ -371,10 +375,6 @@ function loadLastValidMeasurement_(properties) {
   } catch (error) {
     return null;
   }
-}
-
-function saveLastValidMeasurement_(properties, conditions) {
-  properties.setProperty(MONITOR_PROPERTIES.lastValidPrefix + 'payload', JSON.stringify(conditions));
 }
 
 
@@ -426,22 +426,11 @@ function runWatchdogCheck_() {
 }
 
 function getWatchdogDataSheet_(properties) {
-  const spreadsheetIdKey = (typeof SCRIPT_PROPERTY_KEYS !== 'undefined' && SCRIPT_PROPERTY_KEYS.spreadsheetId) || 'SPREADSHEET_ID';
-  const spreadsheetId = properties.getProperty(spreadsheetIdKey);
-  if (!spreadsheetId) {
-    const error = new Error('missing spreadsheet configuration');
-    if (typeof logError_ === 'function') logError_('monitor_watchdog', 'Config', 'missing_spreadsheet_id', error);
-    throw error;
-  }
-
-  const spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-  const dataSheet = getRawDataSheet_(spreadsheet, properties);
-  if (!dataSheet) {
-    const error = new Error('Raw data sheet not found');
-    if (typeof logError_ === 'function') logError_('monitor_watchdog', 'RawData', 'data_sheet_not_found', error);
-    throw error;
-  }
-  return dataSheet;
+  return getRequiredRawDataSheet_(properties, {
+    logOperation: 'monitor_watchdog',
+    missingConfigMessage: 'missing spreadsheet configuration',
+    missingSheetMessage: 'Raw data sheet not found'
+  }).sheet;
 }
 
 function getLastTimestampFromSheet_(dataSheet) {
@@ -526,7 +515,6 @@ if (typeof module !== 'undefined' && module.exports) {
     loadMonitorStates_,
     saveMonitorStates_,
     loadLastValidMeasurement_,
-    saveLastValidMeasurement_,
     resetMonitorStates_,
     checkWatchdog,
     runWatchdogCheck_,

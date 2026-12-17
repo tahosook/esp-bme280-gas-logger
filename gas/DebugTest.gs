@@ -516,7 +516,8 @@ function classifyTimestampCellMismatch_(rawVal, displayVal) {
   if (isNaN(rawVal.getTime())) {
     return 'invalid_date';
   }
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(displayVal)) {
+  const expectedDisplayRegex = (typeof TIMESTAMP_DISPLAY_REGEX !== 'undefined' && TIMESTAMP_DISPLAY_REGEX) || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+  if (!expectedDisplayRegex.test(displayVal)) {
     return 'format_mismatch';
   }
   return null;
